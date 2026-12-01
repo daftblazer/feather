@@ -26,7 +26,13 @@ impl Speaker {
                 let (lo, hi) = se.get_playback_volume_range();
                 let _ = se.set_playback_volume_all(lo + (hi - lo) * 8 / 10);
             }
-            let _ = se.get_playback_volume(SelemChannelId::FrontLeft);
+            // The RK817 routes its DAC to the headphone jack by default; send it to the speaker.
+            if se.is_enumerated() && name == "Playback Mux" {
+                let spk = se.iter_enum().ok().and_then(|items| items.flatten().position(|i| i == "SPK"));
+                if let Some(idx) = spk {
+                    let _ = se.set_enum_item(SelemChannelId::mono(), idx as u32);
+                }
+            }
             controls.push(name);
         }
         Ok(Speaker { controls })

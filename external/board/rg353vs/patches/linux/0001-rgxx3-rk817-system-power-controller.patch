@@ -1,0 +1,17 @@
+From: Rivet
+Subject: [PATCH] arm64: dts: rockchip: rgxx3: let the RK817 power the device off
+
+Without system-power-controller the kernel falls back to PSCI SYSTEM_OFF,
+which mainline TF-A on RK3568 cannot complete: the screen goes dark and the
+device stays on.
+---
+--- a/arch/arm64/boot/dts/rockchip/rk3566-anbernic-rgxx3.dtsi
++++ b/arch/arm64/boot/dts/rockchip/rk3566-anbernic-rgxx3.dtsi
+@@ -266,6 +266,7 @@
+ 		#sound-dai-cells = <0>;
+ 		pinctrl-names = "default";
+ 		pinctrl-0 = <&i2s1m0_mclk>, <&pmic_int_l>;
++		system-power-controller;
+ 		wakeup-source;
+ 
+ 		vcc1-supply = <&vcc_sys>;
