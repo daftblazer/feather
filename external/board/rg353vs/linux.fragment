@@ -1,4 +1,5 @@
 # Everything the RG353VS needs is built in: Rivet has no module loader.
+# CONFIG_MODULES is not set
 CONFIG_DEVTMPFS=y
 CONFIG_DEVTMPFS_MOUNT=y
 # Display: VOP2 -> MIPI DSI -> NV3051D panel, PWM backlight
