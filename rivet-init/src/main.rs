@@ -11,11 +11,12 @@ mod sound;
 use std::time::Instant;
 
 fn main() {
-    let boot = uptime();
-    let started = Instant::now();
+    // /proc must be mounted before the kernel's uptime can be read.
     if std::process::id() == 1 {
         mount_basics();
     }
+    let boot = uptime();
+    let started = Instant::now();
     log(&format!("rivet-init: started {boot:.2}s after kernel start"));
 
     let mut screen = match display::Screen::open() {

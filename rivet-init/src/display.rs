@@ -98,9 +98,13 @@ impl Screen {
             format!("sound: {}", st.sound),
             format!("pressed: {}", st.last.join(" ")),
         ];
+        let cols = (w - 24) / 16;
         for l in &lines {
-            c.text(12, y, l, 2, 0xe0e0e0);
-            y += 22;
+            let chars: Vec<char> = l.chars().collect();
+            for part in chars.chunks(cols) {
+                c.text(12, y, &part.iter().collect::<String>(), 2, 0xe0e0e0);
+                y += 22;
+            }
         }
         let axes: Vec<String> = st.axes.iter().map(|(n, v)| format!("{n}:{v}")).collect();
         for chunk in axes.chunks(4) {
