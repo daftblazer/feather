@@ -1,0 +1,1 @@
+source "$BR2_EXTERNAL_RIVET_PATH/package/rivet-init/Config.in"

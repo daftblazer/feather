@@ -1,0 +1,9 @@
+config BR2_PACKAGE_RIVET_INIT
+	bool "rivet-init"
+	depends on BR2_PACKAGE_HOST_RUSTC_TARGET_ARCH_SUPPORTS
+	select BR2_PACKAGE_HOST_RUSTC
+	select BR2_PACKAGE_ALSA_LIB
+	select BR2_PACKAGE_ALSA_LIB_MIXER
+	select BR2_PACKAGE_ALSA_LIB_PCM
+	help
+	  Rivet's PID 1: brings up the device and runs the cartridge.

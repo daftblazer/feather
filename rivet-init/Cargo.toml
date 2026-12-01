@@ -1,0 +1,10 @@
+[package]
+name = "rivet-init"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+alsa = "0.12.1"
+drm = "0.15.0"
+font8x8 = "0.3.1"
+libc = "0.2.191"

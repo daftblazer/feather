@@ -1,0 +1,64 @@
+//! The RK817 codec's speaker through ALSA.
+
+use alsa::mixer::{Mixer, SelemChannelId};
+use alsa::pcm::{Access, Format, HwParams, PCM};
+use alsa::Direction;
+
+const CARD: &str = "hw:CARD=rk817int";
+const RATE: u32 = 48_000;
+
+pub struct Speaker {
+    controls: Vec<String>,
+}
+
+impl Speaker {
+    /// Unmutes every playback control and sets them to 80 %; remembers their names for the screen.
+    pub fn open() -> Result<Speaker, String> {
+        let mixer = Mixer::new(CARD, false).map_err(|e| format!("mixer: {e}"))?;
+        let mut controls = Vec::new();
+        for elem in mixer.iter() {
+            let Some(se) = alsa::mixer::Selem::new(elem) else { continue };
+            let name = se.get_id().get_name().unwrap_or("?").to_string();
+            if se.has_playback_switch() {
+                let _ = se.set_playback_switch_all(1);
+            }
+            if se.has_playback_volume() {
+                let (lo, hi) = se.get_playback_volume_range();
+                let _ = se.set_playback_volume_all(lo + (hi - lo) * 8 / 10);
+            }
+            let _ = se.get_playback_volume(SelemChannelId::FrontLeft);
+            controls.push(name);
+        }
+        Ok(Speaker { controls })
+    }
+
+    pub fn summary(&self) -> String {
+        format!("ok ({} controls: {})", self.controls.len(), self.controls.join(","))
+    }
+
+    /// A sine tone with a short fade in and out, blocking until it has played.
+    pub fn tone(&self, freq: f64, secs: f64) -> Result<(), String> {
+        let pcm = PCM::new(CARD, Direction::Playback, false).map_err(|e| format!("pcm: {e}"))?;
+        {
+            let hw = HwParams::any(&pcm).map_err(|e| e.to_string())?;
+            hw.set_channels(2).map_err(|e| format!("channels: {e}"))?;
+            hw.set_rate(RATE, alsa::ValueOr::Nearest).map_err(|e| format!("rate: {e}"))?;
+            hw.set_format(Format::s16()).map_err(|e| format!("format: {e}"))?;
+            hw.set_access(Access::RWInterleaved).map_err(|e| e.to_string())?;
+            pcm.hw_params(&hw).map_err(|e| format!("hw params: {e}"))?;
+        }
+        let io = pcm.io_i16().map_err(|e| e.to_string())?;
+        let n = (RATE as f64 * secs) as usize;
+        let fade = RATE as usize / 50;
+        let mut buf = Vec::with_capacity(n * 2);
+        for i in 0..n {
+            let env = (i.min(n - i) as f64 / fade as f64).min(1.0);
+            let s = (env * 0.4 * (std::f64::consts::TAU * freq * i as f64 / RATE as f64).sin() * i16::MAX as f64) as i16;
+            buf.push(s);
+            buf.push(s);
+        }
+        io.writei(&buf).map_err(|e| format!("write: {e}"))?;
+        pcm.drain().map_err(|e| format!("drain: {e}"))?;
+        Ok(())
+    }
+}
