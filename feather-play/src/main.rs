@@ -1,0 +1,159 @@
+//! feather-play: a minimal libretro frontend for the Feather handheld.
+//!
+//!     feather-play <core.so> <rom> [--headless FRAMES --dump out.ppm]
+//!
+//! On the device: KMS video, ALSA sound, evdev input; the power key saves and exits 0.
+//! With --headless nothing but the core runs, flat out (the PC test path).
+
+mod audio;
+mod input;
+mod kms;
+mod libretro;
+mod pixfmt;
+mod save;
+mod scale;
+
+use libretro::Core;
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+/// How often the battery RAM is compared with what is on disk.
+const SAVE_CHECK_FRAMES: u64 = 60;
+
+struct Args {
+    core: PathBuf,
+    rom: PathBuf,
+    headless: Option<u64>,
+    dump: Option<PathBuf>,
+}
+
+fn parse_args() -> Result<Args, String> {
+    let mut pos = Vec::new();
+    let (mut headless, mut dump) = (None, None);
+    let mut it = std::env::args().skip(1);
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--headless" => headless = Some(it.next().and_then(|v| v.parse().ok()).ok_or("--headless needs a frame count")?),
+            "--dump" => dump = Some(PathBuf::from(it.next().ok_or("--dump needs a file")?)),
+            _ => pos.push(PathBuf::from(a)),
+        }
+    }
+    let [core, rom] = <[PathBuf; 2]>::try_from(pos).map_err(|_| "usage: feather-play <core.so> <rom> [--headless FRAMES --dump out.ppm]")?;
+    Ok(Args { core, rom, headless, dump })
+}
+
+fn main() {
+    let args = match parse_args() {
+        Ok(a) => a,
+        Err(e) => {
+            eprintln!("{e}");
+            std::process::exit(2);
+        }
+    };
+    if let Err(e) = run(args) {
+        eprintln!("feather-play: {e}");
+        std::process::exit(1);
+    }
+}
+
+fn run(args: Args) -> Result<(), String> {
+    let mut core = Core::load(&args.core)?;
+    let av = core.load_game(&args.rom)?;
+    let mut save = core
+        .save_ram()
+        .map(|ram| save::SaveFile::open(save::save_path(&args.rom), ram));
+    match args.headless {
+        Some(frames) => headless(&mut core, frames, args.dump.as_deref()),
+        None => play(&mut core, &av, &mut save),
+    }
+}
+
+/// Writes the battery RAM if it changed.
+fn sync_save(core: &mut Core, save: &mut Option<save::SaveFile>) {
+    if let (Some(s), Some(ram)) = (save.as_mut(), core.save_ram()) {
+        if let Err(e) = s.sync(ram) {
+            eprintln!("feather-play: cannot write the save: {e}");
+        }
+    }
+}
+
+fn play(core: &mut Core, av: &libretro::AvInfo, save: &mut Option<save::SaveFile>) -> Result<(), String> {
+    let mut video = kms::Kms::open().map_err(|e| format!("no display: {e}"))?;
+    let mut sound = audio::Audio::open(av.sample_rate.round() as u32)
+        .map_err(|e| eprintln!("feather-play: no sound: {e}"))
+        .ok();
+    let mut pads = input::Inputs::open();
+    let frame_time = Duration::from_secs_f64(1.0 / av.fps);
+    let mut samples = Vec::new();
+    let mut next = Instant::now();
+    for n in 1u64.. {
+        let power = pads.poll();
+        if power {
+            sync_save(core, save);
+            return Ok(());
+        }
+        libretro::set_pad(pads.pad());
+        core.run();
+        if libretro::with_frame(|f| std::mem::take(&mut f.fresh)) {
+            if let Err(e) = libretro::with_frame(|f| video.present(f)) {
+                return Err(format!("video: {e}"));
+            }
+        }
+        libretro::take_audio(&mut samples);
+        match sound.as_mut() {
+            Some(s) => s.write(&samples),
+            None => {
+                // Without sound the frame rate comes from the clock.
+                next += frame_time;
+                std::thread::sleep(next.saturating_duration_since(Instant::now()));
+            }
+        }
+        samples.clear();
+        if n % SAVE_CHECK_FRAMES == 0 {
+            sync_save(core, save);
+        }
+    }
+    Ok(())
+}
+
+fn headless(core: &mut Core, frames: u64, dump: Option<&std::path::Path>) -> Result<(), String> {
+    let (mut samples, mut audio_frames) = (Vec::new(), 0u64);
+    let start = Instant::now();
+    for _ in 0..frames {
+        core.run();
+        libretro::take_audio(&mut samples);
+        audio_frames += samples.len() as u64 / 2;
+        samples.clear();
+    }
+    let secs = start.elapsed().as_secs_f64();
+    println!("frames {frames}, audio samples {audio_frames}, {:.1} fps", frames as f64 / secs);
+    // What the panel path would spend scaling this game's frame to the 640x480 screen.
+    libretro::with_frame(|f| {
+        if f.w == 0 {
+            return;
+        }
+        let target = scale::target_rect((f.w, f.h), (640, 480));
+        let mut scaler = scale::Scaler::new((f.w, f.h), target);
+        let mut screen = vec![0u32; 640 * 480];
+        let runs = 200;
+        let t = Instant::now();
+        for _ in 0..runs {
+            scaler.scale(f.fmt, &f.data, &mut screen, 640);
+        }
+        let ms = t.elapsed().as_secs_f64() * 1000.0 / runs as f64;
+        println!("scaler {}x{} -> {}x{}: {ms:.3} ms/frame", f.w, f.h, target.w, target.h);
+    });
+    if let Some(path) = dump {
+        libretro::with_frame(|f| write_ppm(path, f)).map_err(|e| format!("{}: {e}", path.display()))?;
+    }
+    Ok(())
+}
+
+fn write_ppm(path: &std::path::Path, f: &libretro::Frame) -> std::io::Result<()> {
+    let bpp = f.fmt.bytes();
+    let mut out = format!("P6\n{} {}\n255\n", f.w, f.h).into_bytes();
+    for px in f.data.chunks_exact(bpp) {
+        out.extend_from_slice(&pixfmt::rgb(f.fmt, px));
+    }
+    std::fs::write(path, out)
+}
