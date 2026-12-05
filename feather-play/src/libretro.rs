@@ -14,7 +14,8 @@ const ENV_GET_LOG_INTERFACE: c_uint = 27;
 const ENV_GET_SAVE_DIRECTORY: c_uint = 31;
 /// Where the cores look for their boot ROMs (gb_bios.bin, gbc_bios.bin, gba_bios.bin); the
 /// image build puts them here. FEATHER_SYSTEM_DIR overrides it (PC tests).
-const SYSTEM_DIR: &str = "/usr/share/feather/system";
+/// BIOS and boot ROM files: the bios folder on the FEATHER partition, where users put them.
+const SYSTEM_DIR: &str = "/feather/bios";
 const MEMORY_SAVE_RAM: c_uint = 0;
 const DEVICE_JOYPAD: c_uint = 1;
 const JOYPAD_MASK: c_uint = 256;

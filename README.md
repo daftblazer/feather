@@ -60,8 +60,13 @@ is empty or has more than one game, Feather tells you on screen.
 | F + volume up / down | Brightness |
 | Hold Select at power-on | Hardware test screen (buttons, sticks, sound) |
 
-Volume and brightness are remembered between boots. Feather doesn't include any games or
-BIOS files.
+Volume and brightness are remembered between boots.
+
+**BIOS files:** plug the system card into a PC and it shows up as a drive called `FEATHER`.
+Put your BIOS dumps in its `bios` folder (`gb_bios.bin`, `gbc_bios.bin`, `gba_bios.bin`). They
+are optional for these systems: without them games just skip the boot animation. Feather
+doesn't include any games or BIOS files. The same drive also has `feather-log.txt`, the log
+from the last boot.
 
 ## Building
 
@@ -74,8 +79,9 @@ The image ends up at `build/rg353vs/images/sdcard.img`. You'll need the usual Bu
 tools (make, gcc, wget, bc, cpio, rsync, perl, python3, unzip, file). The first build
 compiles a whole toolchain, so it takes a while.
 
-To get the Game Boy boot animation, point `FEATHER_BIOS_DIR` at a folder with your own
-`gb_bios.bin`, `gbc_bios.bin` and/or `gba_bios.bin` dumps:
+To put BIOS files on the `FEATHER` partition at build time, point `FEATHER_BIOS_DIR` at a
+folder with your own `gb_bios.bin`, `gbc_bios.bin` and/or `gba_bios.bin` dumps (leave it unset
+for an image you share):
 
 ```sh
 FEATHER_BIOS_DIR=/path/to/bios make
@@ -94,7 +100,7 @@ sudo dd if=build/rg353vs/images/sdcard.img of=/dev/sdX bs=4M conv=fsync status=p
 ```
 
 Adding `count=40` only writes the first 160 MB, which updates the system and keeps your
-settings.
+settings and BIOS files.
 
 <details>
 <summary>Card layout</summary>
@@ -105,9 +111,7 @@ settings.
 | 8 MiB | FIT: TF-A, kernel, device tree |
 | 32 MiB | System partition, EROFS (128 MiB) |
 | 160 MiB | Settings partition `FEATHERDATA`, ext4 (16 MiB) |
-
-Each boot also writes a log with timings and the kernel log to `feather-log.txt` on the
-settings partition.
+| 176 MiB | `FEATHER`, FAT32 (64 MiB): `bios/` and `feather-log.txt` |
 </details>
 
 ## Known limits

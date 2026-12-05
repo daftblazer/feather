@@ -19,8 +19,16 @@ const PLAYER: &str = "/usr/bin/feather-play";
 const CORE_DIR: &str = "/usr/lib/libretro";
 /// The boot log: on the system card's data partition, so a development cycle (flash, boot,
 /// read the log) needs only that card; on the cartridge when /data is missing.
+/// The boot log: on the FEATHER partition (readable on any PC), else the settings partition,
+/// else the cartridge.
 fn log_file() -> &'static str {
-    if system::persistent() { "/data/feather-log.txt" } else { "/cart/feather-log.txt" }
+    if system::share_mounted() {
+        "/feather/feather-log.txt"
+    } else if system::persistent() {
+        "/data/feather-log.txt"
+    } else {
+        "/cart/feather-log.txt"
+    }
 }
 const KEY_SELECT: u16 = 0x13a;
 /// At most this many restarts of a crashing game within `RESTART_WINDOW` seconds.

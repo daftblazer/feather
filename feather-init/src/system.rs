@@ -1,6 +1,8 @@
 //! System keys and settings that work for any game: the volume keys, MODE (F) + volume for the
 //! screen brightness, and a small settings file on the FEATHERDATA partition (/data) that keeps
 //! both across power-offs. Without that partition everything works, it is just not remembered.
+//! Also the FEATHER partition (FAT, /feather): the one any PC can open, with the bios folder
+//! and the boot log.
 
 use crate::input::{Event, Inputs};
 use alsa::mixer::Mixer;
@@ -9,6 +11,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 const DATA_DIR: &str = "/data";
+pub const SHARE_DIR: &str = "/feather";
 const SETTINGS: &str = "/data/settings";
 const MIXER_CARD: &str = "hw:CARD=rk817int";
 const KEY_VOL_DOWN: &str = "VOL-";
@@ -238,8 +241,33 @@ pub fn persistent() -> bool {
     PERSIST.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+static SHARE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether the FEATHER partition is mounted at /feather.
+pub fn share_mounted() -> bool {
+    SHARE.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Mounts the FEATHER partition (third partition of the system card, FAT) at /feather.
+fn mount_share() -> bool {
+    let disk = crate::cart::root_disk();
+    let sep = if disk.ends_with(|c: char| c.is_ascii_digit()) { "p" } else { "" };
+    let dev = format!("/dev/{disk}{sep}3");
+    if !std::path::Path::new(&dev).exists() {
+        return false;
+    }
+    let (src, dst) = (CString::new(dev).unwrap(), CString::new(SHARE_DIR).unwrap());
+    let (ty, opts) = (CString::new("vfat").unwrap(), CString::new("utf8,flush").unwrap());
+    unsafe { libc::mount(src.as_ptr(), dst.as_ptr(), ty.as_ptr(), libc::MS_NOATIME, opts.as_ptr() as *const libc::c_void) == 0 }
+}
+
 /// Mounts /data, applies the saved volume and brightness and starts the system-key thread.
 pub fn start() {
+    let share = mount_share();
+    SHARE.store(share, std::sync::atomic::Ordering::Relaxed);
+    if !share {
+        crate::log("feather-init: no FEATHER partition (bios folder and log unavailable)");
+    }
     let persist = mount_data();
     PERSIST.store(persist, std::sync::atomic::Ordering::Relaxed);
     let settings = if persist { Settings::parse(&std::fs::read_to_string(SETTINGS).unwrap_or_default()) } else { Settings::default() };
@@ -290,6 +318,16 @@ pub fn start() {
 /// written to /data/shutdown.txt first, so the next boot can log how the last power-off went.
 pub fn shutdown(record: &str) {
     flush(true);
+    if share_mounted() {
+        let dst = CString::new(SHARE_DIR).unwrap();
+        let rc = unsafe {
+            libc::sync();
+            libc::umount2(dst.as_ptr(), 0)
+        };
+        if rc != 0 {
+            crate::log(&format!("feather-init: {SHARE_DIR} unmount failed: {} (open: {})", std::io::Error::last_os_error(), crate::cart::open_under(SHARE_DIR)));
+        }
+    }
     if persistent() {
         let _ = std::fs::write(format!("{DATA_DIR}/shutdown.txt"), format!("{record}\n"));
     }

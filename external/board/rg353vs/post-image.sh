@@ -38,5 +38,25 @@ awk -v imgs="$images" -v loads="$loadables" '{ gsub(/@ATF_LOADABLES@/, loads); i
 "$HOST_DIR"/bin/mkimage -E -B 0x200 -f falcon.its falcon.itb >/dev/null
 rm -f atf-*.bin atf-segments.txt Image.lz4
 
+# The FEATHER partition: FAT, so any PC can open it. Users put BIOS files in bios/; a build
+# with FEATHER_BIOS_DIR copies the builder's own dumps there (never part of the repository).
+rm -f feather.vfat
+dd if=/dev/zero of=feather.vfat bs=1M count=64 status=none
+"$HOST_DIR"/sbin/mkfs.vfat -F 32 -n FEATHER feather.vfat >/dev/null
+export MTOOLS_SKIP_CHECK=1
+"$HOST_DIR"/bin/mmd -i feather.vfat ::bios
+sed 's/$/\r/' "$BOARD_DIR"/bios-readme.txt > bios-readme.txt
+"$HOST_DIR"/bin/mcopy -i feather.vfat bios-readme.txt ::bios/README.txt
+rm -f bios-readme.txt
+if [ -n "${FEATHER_BIOS_DIR:-}" ]; then
+	for f in gb_bios.bin gbc_bios.bin gba_bios.bin; do
+		if [ -f "$FEATHER_BIOS_DIR/$f" ]; then
+			"$HOST_DIR"/bin/mcopy -i feather.vfat "$FEATHER_BIOS_DIR/$f" ::bios/"$f"
+		else
+			echo "post-image: $f not found in FEATHER_BIOS_DIR" >&2
+		fi
+	done
+fi
+
 cd "$TOP"
 exec support/scripts/genimage.sh "$@"
