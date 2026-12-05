@@ -241,6 +241,8 @@ fn write_log(boot: f64, first_frame: &str, what: &str) {
     for f in ["/proc/asound/cards", "/proc/asound/pcm"] {
         out += &format!("== {f}\n{}\n", std::fs::read_to_string(f).unwrap_or_default());
     }
+    out += "== u-boot bootstage (ms since power-on; accum = duration)\n";
+    out += &bootstage();
     out += "== bound drivers (bus device driver)\n";
     out += &bound_drivers();
     out += "== kernel log\n";
@@ -254,6 +256,27 @@ fn append_log(line: &str) {
     if let Ok(mut f) = std::fs::OpenOptions::new().append(true).open(log_file()) {
         let _ = f.write_all(line.as_bytes());
     }
+}
+
+/// U-Boot's boot timings from the device tree (/bootstage, CONFIG_BOOTSTAGE_FDT), in boot order.
+fn bootstage() -> String {
+    let dir = std::path::Path::new("/proc/device-tree/bootstage");
+    let mut recs = Vec::new();
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let p = e.path();
+        let name = std::fs::read(p.join("name")).map(|n| String::from_utf8_lossy(&n).trim_end_matches('\0').to_string()).unwrap_or_default();
+        for kind in ["mark", "accum"] {
+            if let Ok(b) = std::fs::read(p.join(kind)) {
+                if b.len() == 4 {
+                    let us = u32::from_be_bytes([b[0], b[1], b[2], b[3]]);
+                    recs.push((kind == "accum", us, format!("{:9.1} {kind} {name}\n", us as f64 / 1000.0)));
+                }
+            }
+        }
+    }
+    // Marks in time order, then the durations.
+    recs.sort_by_key(|r| (r.0, r.1));
+    recs.into_iter().map(|r| r.2).collect()
 }
 
 /// Every device that has a driver, as "bus device driver" lines: what the kernel config must keep.

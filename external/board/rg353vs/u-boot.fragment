@@ -1,3 +1,8 @@
 # No wait for a key, no saved environment: straight to extlinux.conf
 CONFIG_BOOTDELAY=0
 CONFIG_ENV_IS_NOWHERE=y
+# Boot timings (microseconds since power-on) handed to Linux in the device tree's /bootstage
+# node; feather-init copies them into the boot log
+CONFIG_BOOTSTAGE=y
+CONFIG_BOOTSTAGE_FDT=y
+CONFIG_CMD_FDT=y

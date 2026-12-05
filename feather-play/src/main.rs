@@ -43,6 +43,7 @@ fn parse_args() -> Result<Args, String> {
 }
 
 fn main() {
+    eprintln!("feather-play: started at {:.2}s since power-on", since_power_on());
     let args = match parse_args() {
         Ok(a) => a,
         Err(e) => {
@@ -98,7 +99,9 @@ fn since_power_on() -> f64 {
 const STATS_SECS: f64 = 10.0;
 
 fn play(core: &mut Core, av: &libretro::AvInfo, save: &mut Option<save::SaveFile>) -> Result<(), String> {
+    let t_open = since_power_on();
     let mut video = kms::Kms::open().map_err(|e| format!("no display: {e}"))?;
+    eprintln!("feather-play: core loaded at {t_open:.2}s, display open at {:.2}s (since power-on)", since_power_on());
     let mut pads = input::Inputs::open();
     let refresh = video.refresh_hz();
     // One retro_run per vblank runs the core at the panel's rate, not its own, so it also makes
@@ -142,7 +145,7 @@ fn play(core: &mut Core, av: &libretro::AvInfo, save: &mut Option<save::SaveFile
         }
         worst = worst.max(t.elapsed());
         frames += 1;
-        if frames == 1 {
+        if n == 1 {
             let up = std::fs::read_to_string("/proc/uptime").ok().and_then(|u| u.split(' ').next()?.parse::<f64>().ok());
             eprintln!("feather-play: first frame {:.2}s after kernel start, {:.2}s after power-on", up.unwrap_or(0.0), since_power_on());
         }
