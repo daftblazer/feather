@@ -58,7 +58,7 @@ file as is), or from a terminal:
 xzcat feather-0.1-rg353vs.img.xz | sudo dd of=/dev/sdX bs=4M conv=fsync status=progress
 ```
 
-Put the card in slot 1 (the one labelled TF1/INT), a cartridge card in slot 2, and power on.
+Put the card in slot 1, a cartridge card in slot 2, and power on.
 
 ## Using it
 
