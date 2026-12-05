@@ -82,9 +82,13 @@ const STATS_SECS: f64 = 10.0;
 
 fn play(core: &mut Core, av: &libretro::AvInfo, save: &mut Option<save::SaveFile>) -> Result<(), String> {
     let mut video = kms::Kms::open().map_err(|e| format!("no display: {e}"))?;
-    let mut sound = audio::Audio::open(av.sample_rate).map_err(|e| eprintln!("feather-play: no sound: {e}")).ok();
     let mut pads = input::Inputs::open();
     let refresh = video.refresh_hz();
+    // One retro_run per vblank runs the core at the panel's rate, not its own, so it also makes
+    // its audio that much faster (GB: 60.024 / 59.728 = +0.5 %, as much as DRC can move). Feed
+    // that rate as nominal and DRC is left with only the clocks' drift.
+    let audio_rate = av.sample_rate * refresh / av.fps;
+    let mut sound = audio::Audio::open(audio_rate).map_err(|e| eprintln!("feather-play: no sound: {e}")).ok();
     eprintln!("feather-play: panel {refresh:.3} Hz, core {:.3} fps, audio {:.0} Hz", av.fps, av.sample_rate);
     // The display sets the pace: one retro_run per vblank. Only when no flip is pending (a
     // duplicate frame) does the clock stand in.
@@ -129,7 +133,7 @@ fn play(core: &mut Core, av: &libretro::AvInfo, save: &mut Option<save::SaveFile
             let audio = match sound.as_mut() {
                 Some(s) => {
                     let a = s.take_stats();
-                    format!("underruns {}, ring {}..{} frames, drc {:+.3}%", a.underruns, a.min_fill, a.max_fill, (s.step / (av.sample_rate / 48_000.0) - 1.0) * 100.0)
+                    format!("underruns {}, ring {}..{} frames, drc {:+.3}%", a.underruns, a.min_fill, a.max_fill, (s.step / (audio_rate / 48_000.0) - 1.0) * 100.0)
                 }
                 None => "no audio".into(),
             };
