@@ -1,3 +1,4 @@
+Origin: carried in the ROCKNIX distribution's U-Boot patches for the RK3566 Anbernic devices.
 Subject: [PATCH] board: anbernic: rgxx3: skip empty model table entry
 
 --- a/board/anbernic/rgxx3_rk3566/rgxx3-rk3566.c

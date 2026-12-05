@@ -1,4 +1,4 @@
-//! The panel through KMS: one dumb buffer, drawn on the CPU (stage 1 only needs a test pattern).
+//! The panel through KMS: one dumb buffer drawn on the CPU (messages and the hardware test), and the early panel switch-on handed to the player.
 
 use drm::buffer::DrmFourcc;
 use drm::control::{dumbbuffer::DumbBuffer, Device as _, connector, crtc, framebuffer};
