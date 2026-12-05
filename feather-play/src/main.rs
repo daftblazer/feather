@@ -77,40 +77,65 @@ fn sync_save(core: &mut Core, save: &mut Option<save::SaveFile>) {
     }
 }
 
+/// Seconds between the statistics lines in the log.
+const STATS_SECS: f64 = 10.0;
+
 fn play(core: &mut Core, av: &libretro::AvInfo, save: &mut Option<save::SaveFile>) -> Result<(), String> {
     let mut video = kms::Kms::open().map_err(|e| format!("no display: {e}"))?;
-    let mut sound = audio::Audio::open(av.sample_rate.round() as u32)
-        .map_err(|e| eprintln!("feather-play: no sound: {e}"))
-        .ok();
+    let mut sound = audio::Audio::open(av.sample_rate).map_err(|e| eprintln!("feather-play: no sound: {e}")).ok();
     let mut pads = input::Inputs::open();
-    let frame_time = Duration::from_secs_f64(1.0 / av.fps);
-    let mut samples = Vec::new();
+    let refresh = video.refresh_hz();
+    eprintln!("feather-play: panel {refresh:.3} Hz, core {:.3} fps, audio {:.0} Hz", av.fps, av.sample_rate);
+    // The display sets the pace: one retro_run per vblank. Only when no flip is pending (a
+    // duplicate frame) does the clock stand in.
+    let period = Duration::from_secs_f64(1.0 / refresh);
     let mut next = Instant::now();
+    let (mut frames, mut worst) = (0u64, Duration::ZERO);
+    let mut stats_at = Instant::now();
+    let mut samples = Vec::new();
     for n in 1u64.. {
-        let power = pads.poll();
-        if power {
+        if !video.wait_flip(100) {
+            next += period;
+            let now = Instant::now();
+            if next < now {
+                next = now;
+            }
+            std::thread::sleep(next - now);
+        }
+        let t = Instant::now();
+        if pads.poll() {
             sync_save(core, save);
             return Ok(());
         }
         libretro::set_pad(pads.pad());
         core.run();
+        libretro::take_audio(&mut samples);
+        if let Some(s) = sound.as_mut() {
+            s.push(&samples);
+        }
+        samples.clear();
         if libretro::with_frame(|f| std::mem::take(&mut f.fresh)) {
             if let Err(e) = libretro::with_frame(|f| video.present(f)) {
                 return Err(format!("video: {e}"));
             }
         }
-        libretro::take_audio(&mut samples);
-        match sound.as_mut() {
-            Some(s) => s.write(&samples),
-            None => {
-                // Without sound the frame rate comes from the clock.
-                next += frame_time;
-                std::thread::sleep(next.saturating_duration_since(Instant::now()));
-            }
-        }
-        samples.clear();
+        worst = worst.max(t.elapsed());
+        frames += 1;
         if n % SAVE_CHECK_FRAMES == 0 {
             sync_save(core, save);
+        }
+        if stats_at.elapsed().as_secs_f64() >= STATS_SECS {
+            stats_at = Instant::now();
+            let audio = match sound.as_mut() {
+                Some(s) => {
+                    let a = s.take_stats();
+                    format!("underruns {}, ring {}..{} frames, drc {:+.3}%", a.underruns, a.min_fill, a.max_fill, (s.step / (av.sample_rate / 48_000.0) - 1.0) * 100.0)
+                }
+                None => "no audio".into(),
+            };
+            eprintln!("feather-play: stats frames {frames}, worst frame {:.1} ms, {audio}", worst.as_secs_f64() * 1000.0);
+            frames = 0;
+            worst = Duration::ZERO;
         }
     }
     Ok(())

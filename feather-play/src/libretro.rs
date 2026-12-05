@@ -9,8 +9,12 @@ use std::path::Path;
 const ENV_GET_CAN_DUPE: c_uint = 3;
 const ENV_GET_SYSTEM_DIRECTORY: c_uint = 9;
 const ENV_SET_PIXEL_FORMAT: c_uint = 10;
+const ENV_GET_VARIABLE: c_uint = 15;
 const ENV_GET_LOG_INTERFACE: c_uint = 27;
 const ENV_GET_SAVE_DIRECTORY: c_uint = 31;
+/// Where the cores look for their boot ROMs (gb_bios.bin, gbc_bios.bin, gba_bios.bin); the
+/// image build puts them here. FEATHER_SYSTEM_DIR overrides it (PC tests).
+const SYSTEM_DIR: &str = "/usr/share/feather/system";
 const MEMORY_SAVE_RAM: c_uint = 0;
 const DEVICE_JOYPAD: c_uint = 1;
 const JOYPAD_MASK: c_uint = 256;
@@ -60,7 +64,43 @@ pub struct Frame {
     pub fresh: bool,
 }
 
+#[repr(C)]
+struct Variable {
+    key: *const c_char,
+    value: *const c_char,
+}
+
+/// Core option values the frontend answers with, per core library (matched on the file name).
+/// Anything not listed gets no answer, so the core uses its own default.
+const CORE_OPTIONS: &[(&str, &[(&CStr, &CStr)])] = &[
+    (
+        "gambatte",
+        &[
+            // Vivid colours: no correction towards a real GBC's dim LCD.
+            (c"gambatte_gbc_color_correction", c"disabled"),
+            // The real boot screen, from gb_bios.bin / gbc_bios.bin in the system directory.
+            (c"gambatte_gb_bootloader", c"enabled"),
+        ],
+    ),
+    (
+        "mgba",
+        &[
+            // The real boot screen: gba_bios.bin (and gb/gbc_bios.bin for GB games), intro included.
+            (c"mgba_use_bios", c"ON"),
+            (c"mgba_skip_bios", c"OFF"),
+        ],
+    ),
+];
+
+/// The value for core option `key` of the core library file `core_file`.
+fn option_value(core_file: &str, key: &CStr) -> Option<&'static CStr> {
+    let (_, opts) = CORE_OPTIONS.iter().find(|(name, _)| core_file.contains(name))?;
+    opts.iter().find(|(k, _)| *k == key).map(|(_, v)| *v)
+}
+
 struct Shared {
+    core_file: String,
+    system_dir: CString,
     fmt: PixFmt,
     frame: Frame,
     audio: Vec<i16>,
@@ -71,6 +111,8 @@ struct Shared {
 thread_local! {
     // The core runs on the main thread only, so its callbacks find the frontend's state here.
     static SHARED: RefCell<Shared> = RefCell::new(Shared {
+        core_file: String::new(),
+        system_dir: CString::default(),
         fmt: PixFmt::Xrgb1555,
         frame: Frame { w: 0, h: 0, fmt: PixFmt::Xrgb1555, data: Vec::new(), fresh: false },
         audio: Vec::new(),
@@ -101,7 +143,24 @@ unsafe extern "C" fn environment(cmd: c_uint, data: *mut c_void) -> bool {
             SHARED.with(|s| s.borrow_mut().fmt = fmt);
             true
         }
-        ENV_GET_SYSTEM_DIRECTORY | ENV_GET_SAVE_DIRECTORY => {
+        ENV_GET_SYSTEM_DIRECTORY => {
+            SHARED.with(|s| unsafe { *(data as *mut *const c_char) = s.borrow().system_dir.as_ptr() });
+            true
+        }
+        ENV_GET_VARIABLE => {
+            let var = unsafe { &mut *(data as *mut Variable) };
+            if var.key.is_null() {
+                return false;
+            }
+            let key = unsafe { CStr::from_ptr(var.key) };
+            let value = SHARED.with(|s| option_value(&s.borrow().core_file, key));
+            var.value = value.map_or(std::ptr::null(), CStr::as_ptr);
+            value.is_some()
+        }
+        // GET_VARIABLE_UPDATE (17) and the SET_VARIABLES / SET_CORE_OPTIONS* family fall through
+        // to false: options never change while running, and the cores keep their defaults for
+        // keys the table does not name.
+        ENV_GET_SAVE_DIRECTORY => {
             SHARED.with(|s| unsafe { *(data as *mut *const c_char) = s.borrow().dir.as_ptr() });
             true
         }
@@ -201,6 +260,12 @@ impl Core {
             let set_poll: unsafe extern "C" fn(unsafe extern "C" fn()) = sym!("retro_set_input_poll");
             let set_state: unsafe extern "C" fn(unsafe extern "C" fn(c_uint, c_uint, c_uint, c_uint) -> i16) = sym!("retro_set_input_state");
             let init: unsafe extern "C" fn() = sym!("retro_init");
+            SHARED.with(|s| {
+                let mut s = s.borrow_mut();
+                s.core_file = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                let dir = std::env::var("FEATHER_SYSTEM_DIR").unwrap_or_else(|_| SYSTEM_DIR.into());
+                s.system_dir = CString::new(dir).unwrap_or_default();
+            });
             let core = Core {
                 run: sym!("retro_run"),
                 unload_game: sym!("retro_unload_game"),
@@ -223,7 +288,7 @@ impl Core {
         }
     }
 
-    /// Loads the ROM; the core's system and save directory is the ROM's folder.
+    /// Loads the ROM; the core's save directory is the ROM's folder.
     pub fn load_game(&mut self, rom: &Path) -> Result<AvInfo, String> {
         let dir = rom.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));
         let cstr = |p: &Path| CString::new(p.to_string_lossy().as_bytes()).map_err(|e| e.to_string());
@@ -265,5 +330,21 @@ impl Drop for Core {
             (self.unload_game)();
             (self.deinit)();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn option_table_lookup() {
+        assert_eq!(option_value("gambatte_libretro.so", c"gambatte_gb_bootloader"), Some(c"enabled"));
+        assert_eq!(option_value("gambatte_libretro.so", c"gambatte_gbc_color_correction"), Some(c"disabled"));
+        assert_eq!(option_value("mgba_libretro.so", c"mgba_skip_bios"), Some(c"OFF"));
+        assert_eq!(option_value("mgba_libretro.so", c"mgba_use_bios"), Some(c"ON"));
+        // Unknown keys and other cores get no answer.
+        assert_eq!(option_value("mgba_libretro.so", c"gambatte_gb_bootloader"), None);
+        assert_eq!(option_value("other_libretro.so", c"mgba_use_bios"), None);
     }
 }

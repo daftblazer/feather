@@ -50,6 +50,7 @@ pub struct Kms {
     shown: usize,
     pending: Option<usize>,
     scaler: Option<Scaler>,
+    refresh_hz: f64,
 }
 
 fn prop_ids<H: ResourceHandle, const N: usize>(card: &Card, h: H, names: [&str; N]) -> Result<[property::Handle; N], String> {
@@ -118,6 +119,9 @@ impl Kms {
         )?;
         let blob = card.create_property_blob(&mode).map_err(|e| format!("mode blob: {e}"))?;
         let (w, h) = mode.size();
+        let (_, _, htotal) = mode.hsync();
+        let (_, _, vtotal) = mode.vsync();
+        let refresh_hz = mode.clock() as f64 * 1000.0 / (htotal as f64 * vtotal as f64).max(1.0);
         let mut k = Kms {
             card,
             crtc,
@@ -130,6 +134,7 @@ impl Kms {
             shown: 0,
             pending: None,
             scaler: None,
+            refresh_hz,
         };
         for _ in 0..2 {
             let db = k.card.create_dumb_buffer(k.screen, DrmFourcc::Xrgb8888, 32).map_err(|e| format!("dumb buffer: {e}"))?;
@@ -161,6 +166,23 @@ impl Kms {
         self.shown = 0;
         self.pending = None;
         Ok(())
+    }
+
+    /// The panel's refresh rate from its mode timings.
+    pub fn refresh_hz(&self) -> f64 {
+        if self.refresh_hz > 20.0 { self.refresh_hz } else { 60.0 }
+    }
+
+    /// Blocks until the page flip of the last present has happened (the next vblank), at most
+    /// `timeout_ms`. Returns false at once when no flip is pending.
+    pub fn wait_flip(&mut self, timeout_ms: i32) -> bool {
+        if self.pending.is_none() {
+            return false;
+        }
+        let mut pfd = libc::pollfd { fd: self.card.0.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+        unsafe { libc::poll(&mut pfd, 1, timeout_ms) };
+        self.reap_flips();
+        true
     }
 
     /// Notes finished page flips without waiting for them.
