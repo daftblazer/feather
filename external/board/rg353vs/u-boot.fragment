@@ -16,3 +16,5 @@ CONFIG_BOOTSTAGE_STASH_ADDR=0x0f000000
 CONFIG_SPL_OS_BOOT=y
 # The device tree comes from the FIT, not a separate falcon 'args' blob
 # CONFIG_SPL_OS_BOOT_ARGS is not set
+# The kernel in falcon.itb is LZ4-compressed (patches/uboot/0004): less to read from the card
+CONFIG_SPL_LZ4=y

@@ -1,3 +1,4 @@
+source "$BR2_EXTERNAL_FEATHER_PATH/package/feather-boot/Config.in"
 source "$BR2_EXTERNAL_FEATHER_PATH/package/feather-init/Config.in"
 source "$BR2_EXTERNAL_FEATHER_PATH/package/feather-play/Config.in"
 source "$BR2_EXTERNAL_FEATHER_PATH/package/libretro-gambatte/Config.in"

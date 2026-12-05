@@ -1,0 +1,53 @@
+From: Feather
+Subject: [PATCH] spl: fit: LZ4-compressed images
+
+LZ4 unpacks several times faster than gzip, so a compressed kernel costs
+less than reading it uncompressed from an SD card.
+---
+--- a/common/spl/spl_fit.c
++++ b/common/spl/spl_fit.c
+@@ -13,6 +13,7 @@
+ #include <mapmem.h>
+ #include <spl.h>
+ #include <upl.h>
++#include <u-boot/lz4.h>
+ #include <sysinfo.h>
+ #include <asm/global_data.h>
+ #include <asm/io.h>
+@@ -337,7 +338,8 @@
+ 		read_offset = fit_offset + aligned_offset;
+ 
+ 		if (spl_decompression_enabled() &&
+-		    (image_comp == IH_COMP_GZIP || image_comp == IH_COMP_LZMA))
++		    (image_comp == IH_COMP_GZIP || image_comp == IH_COMP_LZMA ||
++		     image_comp == IH_COMP_LZ4))
+ 			src_ptr = map_sysmem(ALIGN(CONFIG_SYS_LOAD_ADDR, ARCH_DMA_MINALIGN), len);
+ 		else
+ 			src_ptr = map_sysmem(ALIGN(load_addr, ARCH_DMA_MINALIGN), len);
+@@ -419,6 +421,14 @@
+ 			return -EIO;
+ 		}
+ 		length = loadEnd - CONFIG_SYS_LOAD_ADDR;
++	} else if (IS_ENABLED(CONFIG_SPL_LZ4) && image_comp == IH_COMP_LZ4) {
++		size_t out = CONFIG_SYS_BOOTM_LEN;
++
++		if (ulz4fn(src, length, load_ptr, &out)) {
++			puts("Uncompressing error\n");
++			return -EIO;
++		}
++		length = out;
+ 	} else {
+ 		memmove(load_ptr, src, length);
+ 	}
+--- a/include/spl.h
++++ b/include/spl.h
+@@ -1180,7 +1180,8 @@
+  */
+ static inline bool spl_decompression_enabled(void)
+ {
+-	return IS_ENABLED(CONFIG_SPL_GZIP) || IS_ENABLED(CONFIG_SPL_LZMA);
++	return IS_ENABLED(CONFIG_SPL_GZIP) || IS_ENABLED(CONFIG_SPL_LZMA) ||
++	       IS_ENABLED(CONFIG_SPL_LZ4);
+ }
+ 
+ /**

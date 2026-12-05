@@ -32,9 +32,11 @@ done < atf-segments.txt
 
 awk -v imgs="$images" -v loads="$loadables" '{ gsub(/@ATF_LOADABLES@/, loads); if ($0 ~ /@ATF_IMAGES@/) print imgs; else print }' \
 	"$BOARD_DIR"/falcon.its.in > falcon.its
+# LZ4 (independent blocks, the default, as U-Boot's unpacker wants): SPL reads ~half the bytes
+"$HOST_DIR"/bin/lz4 -q -f -9 --no-frame-crc Image Image.lz4
 # External data, 512-byte aligned: SPL reads each image straight from the card.
 "$HOST_DIR"/bin/mkimage -E -B 0x200 -f falcon.its falcon.itb >/dev/null
-rm -f atf-*.bin atf-segments.txt
+rm -f atf-*.bin atf-segments.txt Image.lz4
 
 cd "$TOP"
 exec support/scripts/genimage.sh "$@"

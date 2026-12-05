@@ -6,11 +6,11 @@
 	images {
 		kernel {
 			description = "Linux";
-			data = /incbin/("Image");
+			data = /incbin/("Image.lz4");
 			type = "kernel";
 			os = "linux";
 			arch = "arm64";
-			compression = "none";
+			compression = "lz4";
 			load = <0x02000000>;
 			entry = <0x02000000>;
 		};

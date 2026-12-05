@@ -1,0 +1,6 @@
+config BR2_PACKAGE_FEATHER_BOOT
+	bool "feather-boot"
+	depends on BR2_LINUX_KERNEL && BR2_TARGET_UBOOT
+	help
+	  Host tools the post-image script needs to build falcon.itb
+	  (TF-A + an LZ4-compressed kernel + device tree, loaded by SPL).
