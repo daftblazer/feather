@@ -18,4 +18,4 @@ python3, unzip, file).
 
 ## Status
 
-Stage 1: first boot on the device.
+Stage 2: the cartridge runner (a ROM on the card in slot 2, played by feather-play with libretro cores).

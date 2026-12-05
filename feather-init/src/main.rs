@@ -1,14 +1,26 @@
 //! feather-init: PID 1 of Feather.
 //!
-//! Stage 1 (first boot): bring up the panel, draw a test pattern, play a tone
-//! on the speaker and show every button and stick event, so the hardware can
-//! be checked by eye and ear. SELECT + START powers the device off.
+//! Boot: mount the cartridge (the card in slot 2), find its one ROM and run feather-play on it.
+//! Exit 0 from the player means power off; a crash restarts it a few times, then a message
+//! screen says what went wrong. Problems with the card (none, no ROM, several ROMs) also get a
+//! message screen. Holding SELECT while booting shows the hardware test screen instead
+//! (buttons, sticks, sound). SELECT + START or POWER powers off from every screen.
 
+mod cart;
 mod display;
 mod input;
 mod sound;
 
+use std::process::{Command, Stdio};
 use std::time::Instant;
+
+const PLAYER: &str = "/usr/bin/feather-play";
+const CORE_DIR: &str = "/usr/lib/libretro";
+const LOG_FILE: &str = "/cart/feather-log.txt";
+const KEY_SELECT: u16 = 0x13a;
+/// At most this many restarts of a crashing game within `RESTART_WINDOW` seconds.
+const MAX_RESTARTS: usize = 3;
+const RESTART_WINDOW: f64 = 60.0;
 
 fn main() {
     // /proc must be mounted before the kernel's uptime can be read.
@@ -18,7 +30,103 @@ fn main() {
     let boot = uptime();
     let started = Instant::now();
     log(&format!("feather-init: started {boot:.2}s after kernel start"));
+    let pads = input::Inputs::open();
+    if pads.key_held(KEY_SELECT) {
+        hardware_test(boot, started, pads);
+    }
+    cartridge(boot, pads);
+}
 
+/// Runs the game on the card; never returns.
+fn cartridge(boot: f64, pads: input::Inputs) -> ! {
+    let (title, lines) = match cart::mount() {
+        Err(e) => ("NO CARTRIDGE".to_string(), vec![e, "Put the game card in slot 2 and restart.".into()]),
+        Ok(dev) => {
+            write_log(boot, "-", &format!("cartridge {dev}"));
+            match cart::pick_rom(cart::top_folder()) {
+                cart::Pick::Nothing => (
+                    "NO GAME ON THE CARD".to_string(),
+                    vec!["Put one .gb, .gbc or .gba file in the top folder of the card.".into()],
+                ),
+                cart::Pick::Several(v) => {
+                    let mut lines = vec!["Keep only one of these on the card:".to_string()];
+                    lines.extend(v);
+                    ("MORE THAN ONE GAME".to_string(), lines)
+                }
+                cart::Pick::One { rom, core } => {
+                    let reason = play(&rom, core);
+                    ("THE GAME KEEPS CRASHING".to_string(), vec![reason])
+                }
+            }
+        }
+    };
+    message_screen(&title, &lines, pads)
+}
+
+/// Runs feather-play until it exits cleanly (then powers off) or crashes too often.
+/// Returns why it gave up.
+fn play(rom: &str, core: &str) -> String {
+    let started = Instant::now();
+    let mut budget = cart::RestartBudget::new(MAX_RESTARTS, RESTART_WINDOW);
+    loop {
+        // The player must be the only DRM master, so feather-init holds no display here.
+        let log_file = std::fs::OpenOptions::new().create(true).append(true).open(LOG_FILE);
+        let mut cmd = Command::new(PLAYER);
+        cmd.arg(format!("{CORE_DIR}/{core}")).arg(format!("/cart/{rom}")).stdin(Stdio::null()).stdout(Stdio::null());
+        if let Ok(f) = log_file {
+            cmd.stderr(f);
+        }
+        let reason = match cmd.status() {
+            Ok(st) if st.success() => power_down(),
+            Ok(st) => describe_exit(&st),
+            Err(e) => format!("cannot start {PLAYER}: {e}"),
+        };
+        log(&format!("feather-init: game stopped: {reason}"));
+        append_log(&format!("feather-init: game stopped: {reason}\n"));
+        if !budget.allow(started.elapsed().as_secs_f64()) {
+            return reason;
+        }
+    }
+}
+
+fn describe_exit(st: &std::process::ExitStatus) -> String {
+    use std::os::unix::process::ExitStatusExt;
+    match (st.code(), st.signal()) {
+        (Some(c), _) => format!("the player exited with code {c}"),
+        (_, Some(s)) => format!("the player was killed by signal {s}"),
+        _ => "the player stopped".into(),
+    }
+}
+
+/// Shows a message until the power key or SELECT + START is pressed, then powers off.
+fn message_screen(title: &str, lines: &[String], mut pads: input::Inputs) -> ! {
+    log(&format!("feather-init: {title}: {}", lines.join(" | ")));
+    append_log(&format!("feather-init: {title}: {}\n", lines.join(" | ")));
+    let mut screen = match display::Screen::open() {
+        Ok(s) => s,
+        Err(e) => halt(&format!("feather-init: no display: {e}")),
+    };
+    screen.message(title, lines);
+    let (mut select, mut start) = (false, false);
+    loop {
+        for ev in pads.wait(500) {
+            if let input::Event::Key { name, down } = ev {
+                match name {
+                    "SELECT" => select = down,
+                    "START" => start = down,
+                    "POWER" if down => power_down(),
+                    _ => {}
+                }
+            }
+        }
+        if select && start {
+            power_down();
+        }
+    }
+}
+
+/// The stage-1 bring-up screen: test pattern, a tone, every button and stick event.
+fn hardware_test(boot: f64, started: Instant, mut pads: input::Inputs) -> ! {
     let mut screen = match display::Screen::open() {
         Ok(s) => s,
         Err(e) => halt(&format!("feather-init: no display: {e}")),
@@ -39,9 +147,10 @@ fn main() {
         Err(e) => format!("no sound: {e}"),
     };
     screen.draw(&status);
-    save_log(&status);
+    if cart::mount().is_ok() {
+        write_log(status.boot, &format!("{:.3}s", status.first_frame), &format!("hardware test, sound: {}", status.sound));
+    }
 
-    let mut pads = input::Inputs::open();
     let mut select = false;
     let mut start = false;
     loop {
@@ -70,8 +179,7 @@ fn main() {
         }
         screen.draw(&status);
         if select && start {
-            save_log(&status);
-            power_off();
+            power_down();
         }
     }
 }
@@ -120,27 +228,24 @@ fn halt(msg: &str) -> ! {
     }
 }
 
-/// Bring-up aid: copies the kernel log and the sound state to /log on the system card,
-/// readable on a PC. The root filesystem is read-only, so it is remounted for the write.
-fn save_log(st: &Status) {
-    let c = |s: &str| std::ffi::CString::new(s).unwrap();
-    let remount = |flags: libc::c_ulong| unsafe {
-        libc::mount(std::ptr::null(), c("/").as_ptr(), std::ptr::null(), libc::MS_REMOUNT | flags, std::ptr::null())
-    };
-    if remount(0) != 0 {
-        log("feather-init: cannot remount / read-write for the log");
-        return;
-    }
-    let mut out = format!("init {:.3}s  first frame {:.3}s\nsound: {}\n\n", st.boot, st.first_frame, st.sound);
+/// Boot log on the cartridge card (the system card stays read-only): timings, the sound cards
+/// and the kernel log. feather-play appends its messages to the same file.
+fn write_log(boot: f64, first_frame: &str, what: &str) {
+    let mut out = format!("init {boot:.3}s  first frame {first_frame}\n{what}\n\n");
     for f in ["/proc/asound/cards", "/proc/asound/pcm"] {
         out += &format!("== {f}\n{}\n", std::fs::read_to_string(f).unwrap_or_default());
     }
     out += "== kernel log\n";
     out += &kmsg_dump();
-    let _ = std::fs::create_dir_all("/log");
-    let _ = std::fs::write("/log/boot.txt", out);
-    unsafe { libc::sync() };
-    remount(libc::MS_RDONLY);
+    out += "== feather\n";
+    let _ = std::fs::write(LOG_FILE, out);
+}
+
+fn append_log(line: &str) {
+    use std::io::Write;
+    if let Ok(mut f) = std::fs::OpenOptions::new().append(true).open(LOG_FILE) {
+        let _ = f.write_all(line.as_bytes());
+    }
 }
 
 /// Everything currently in the kernel's ring buffer, one message per line.
@@ -161,6 +266,12 @@ fn kmsg_dump() -> String {
         out.push('\n');
     }
     out
+}
+
+/// Unmounts the cartridge cleanly and powers off.
+fn power_down() -> ! {
+    cart::unmount();
+    power_off()
 }
 
 fn power_off() -> ! {

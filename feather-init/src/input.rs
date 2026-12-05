@@ -29,6 +29,19 @@ impl Inputs {
         Inputs { devs }
     }
 
+    /// Whether the key `code` is held right now on any device (EVIOCGKEY), for keys that were
+    /// pressed before this program started.
+    pub fn key_held(&self, code: u16) -> bool {
+        // EVIOCGKEY(len): _IOC(read, 'E', 0x18, len); a bitmap of KEY_MAX+1 bits.
+        const LEN: usize = 96;
+        let req = (2u32 << 30) | ((LEN as u32) << 16) | ((b'E' as u32) << 8) | 0x18;
+        self.devs.iter().any(|f| {
+            let mut bits = [0u8; LEN];
+            let r = unsafe { libc::ioctl(f.as_raw_fd(), req as _, bits.as_mut_ptr()) };
+            r >= 0 && bits[code as usize / 8] >> (code % 8) & 1 == 1
+        })
+    }
+
     /// Events that arrive within `timeout_ms`.
     pub fn wait(&mut self, timeout_ms: i32) -> Vec<Event> {
         let mut fds: Vec<libc::pollfd> =

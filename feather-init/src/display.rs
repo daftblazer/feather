@@ -113,6 +113,43 @@ impl Screen {
         }
         c.text(12, h - 24, "SELECT+START: power off", 2, 0x808080);
     }
+
+    /// A full-screen message: a large title, then detail lines (wrapped), and the power-off hint.
+    pub fn message(&mut self, title: &str, lines: &[String]) {
+        let (w, h, pitch) = (self.width, self.height, self.pitch);
+        let Ok(mut map) = self.card.map_dumb_buffer(&mut self.buf) else { return };
+        let px: &mut [u32] = unsafe {
+            let bytes = map.as_mut();
+            std::slice::from_raw_parts_mut(bytes.as_mut_ptr() as *mut u32, bytes.len() / 4)
+        };
+        let mut c = Canvas { px, w, h, pitch };
+        c.rect(0, 0, w, h, 0x101418);
+        let mut y = 24;
+        for part in wrap(title, (w - 24) / 24) {
+            c.text(12, y, &part, 3, 0xffd060);
+            y += 32;
+        }
+        y += 16;
+        for l in lines {
+            for part in wrap(l, (w - 24) / 16) {
+                if y + 16 > h - 32 {
+                    break;
+                }
+                c.text(12, y, &part, 2, 0xe0e0e0);
+                y += 22;
+            }
+        }
+        c.text(12, h - 24, "SELECT+START: power off", 2, 0x808080);
+    }
+}
+
+/// Cuts a line into pieces of at most `cols` characters.
+fn wrap(s: &str, cols: usize) -> Vec<String> {
+    let chars: Vec<char> = s.chars().collect();
+    if chars.is_empty() {
+        return vec![String::new()];
+    }
+    chars.chunks(cols.max(1)).map(|c| c.iter().collect()).collect()
 }
 
 struct Canvas<'a> {
