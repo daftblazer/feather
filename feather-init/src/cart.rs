@@ -96,7 +96,7 @@ const MOUNT_POINT: &str = "/cart";
 const FILESYSTEMS: [&str; 3] = ["vfat", "exfat", "ext4"];
 
 /// The disk the system card (root) lives on, from sysfs.
-fn root_disk() -> String {
+pub fn root_disk() -> String {
     let dev = std::fs::read_to_string("/proc/self/mountinfo").ok().and_then(|m| root_dev(&m));
     let link = dev.and_then(|d| std::fs::read_link(format!("/sys/dev/block/{d}")).ok());
     link.and_then(|l| l.file_name().map(|n| disk_of(&n.to_string_lossy()).to_string()))

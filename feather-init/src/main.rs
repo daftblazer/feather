@@ -10,6 +10,7 @@ mod cart;
 mod display;
 mod input;
 mod sound;
+mod system;
 
 use std::process::{Command, Stdio};
 use std::time::Instant;
@@ -27,6 +28,7 @@ fn main() {
     if std::process::id() == 1 {
         mount_basics();
     }
+    system::start();
     let boot = uptime();
     let started = Instant::now();
     log(&format!("feather-init: started {boot:.2}s after kernel start"));
@@ -270,6 +272,7 @@ fn kmsg_dump() -> String {
 
 /// Unmounts the cartridge cleanly and powers off.
 fn power_down() -> ! {
+    system::shutdown();
     cart::unmount();
     power_off()
 }
