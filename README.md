@@ -118,6 +118,12 @@ settings partition.
 - No suspend, battery warning, rumble or headphone switching yet.
 - GBA support is built in but hasn't been tested on the device yet.
 
+## Planned
+
+- More emulators, starting with PlayStation.
+- GPU support (for PS1 and shaders). Game Boy games will keep booting just as fast.
+- Suspend and resume, battery warnings, rumble and headphone switching.
+
 ## License
 
 Feather's own code is MIT (see `LICENSE`). The Linux and U-Boot patches in
