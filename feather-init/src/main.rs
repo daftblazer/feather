@@ -246,6 +246,8 @@ fn write_log(boot: f64, first_frame: &str, what: &str) {
     }
     out += "== u-boot bootstage (ms since power-on; accum = duration)\n";
     out += &bootstage();
+    out += "== spl bootstage (ms on SPL's timer; TF-A restarts the counter Linux sees)\n";
+    out += &spl_bootstage();
     out += "== bound drivers (bus device driver)\n";
     out += &bound_drivers();
     out += "== kernel log\n";
@@ -288,6 +290,47 @@ fn bootstage() -> String {
     // Marks in time order, then the durations.
     recs.sort_by_key(|r| (r.0, r.1));
     recs.into_iter().map(|r| r.2).collect()
+}
+
+/// SPL's boot timings, stashed in RAM before it jumps to TF-A (U-Boot's bootstage_stash():
+/// a 20-byte header, 32-byte records, then the names). TF-A restarts the system counter, so
+/// these are the only times from before it.
+fn spl_bootstage() -> String {
+    const ADDR: u64 = 0x0f00_0000;
+    const MAGIC: u32 = 0xb007_57a3;
+    let mut buf = vec![0u8; 4096];
+    let Ok(f) = std::fs::File::open("/dev/mem") else { return "no /dev/mem\n".into() };
+    use std::os::unix::fs::FileExt;
+    if f.read_exact_at(&mut buf, ADDR).is_err() {
+        return "cannot read the stash\n".into();
+    }
+    parse_bootstage_stash(&buf).unwrap_or_else(|| {
+        let magic = u32::from_le_bytes(buf[12..16].try_into().unwrap());
+        format!("no stash (magic {magic:#x}, want {MAGIC:#x})\n")
+    })
+}
+
+/// Decodes a bootstage stash; None if it is not one.
+pub fn parse_bootstage_stash(buf: &[u8]) -> Option<String> {
+    let u32_at = |o: usize| buf.get(o..o + 4).map(|b| u32::from_le_bytes(b.try_into().unwrap()));
+    let u64_at = |o: usize| buf.get(o..o + 8).map(|b| u64::from_le_bytes(b.try_into().unwrap()));
+    if u32_at(12)? != 0xb007_57a3 {
+        return None;
+    }
+    let count = u32_at(4)? as usize;
+    if count > 64 {
+        return None;
+    }
+    let mut names = buf.get(20 + count * 32..)?.split(|&b| b == 0);
+    let mut out = String::new();
+    for i in 0..count {
+        let r = 20 + i * 32;
+        let (time, start) = (u64_at(r)?, u32_at(r + 8)?);
+        let name = String::from_utf8_lossy(names.next()?).into_owned();
+        let kind = if start != 0 { "accum" } else { "mark" };
+        out += &format!("{:9.1} {kind} {name}\n", time as f64 / 1000.0);
+    }
+    Some(out)
 }
 
 /// Every device that has a driver, as "bus device driver" lines: what the kernel config must keep.
@@ -359,4 +402,25 @@ fn power_off() -> ! {
         libc::reboot(libc::RB_POWER_OFF);
     }
     halt("feather-init: power off failed");
+}
+
+#[cfg(test)]
+mod stash_tests {
+    #[test]
+    fn decodes_a_bootstage_stash() {
+        let mut b = vec![0u8; 20];
+        b[4..8].copy_from_slice(&2u32.to_le_bytes());
+        b[12..16].copy_from_slice(&0xb007_57a3u32.to_le_bytes());
+        for (t, s) in [(105_200u64, 0u32), (18_300, 1)] {
+            let mut r = [0u8; 32];
+            r[0..8].copy_from_slice(&t.to_le_bytes());
+            r[8..12].copy_from_slice(&s.to_le_bytes());
+            b.extend_from_slice(&r);
+        }
+        b.extend_from_slice(b"SPL\0dm_spl\0");
+        let out = super::parse_bootstage_stash(&b).unwrap();
+        assert_eq!(out, "    105.2 mark SPL\n     18.3 accum dm_spl\n");
+        b[12] = 0;
+        assert!(super::parse_bootstage_stash(&b).is_none());
+    }
 }
