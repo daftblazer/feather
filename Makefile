@@ -1,15 +1,15 @@
-# Rivet: thin wrapper around Buildroot with the Rivet external tree.
-# Output goes to $(RIVET_OUT) (default build/<board>), downloads to $(RIVET_DL).
+# Feather: thin wrapper around Buildroot with the Feather external tree.
+# Output goes to $(FEATHER_OUT) (default build/<board>), downloads to $(FEATHER_DL).
 BOARD     ?= rg353vs
-RIVET_OUT ?= $(CURDIR)/build/$(BOARD)
-RIVET_DL  ?= $(CURDIR)/dl
-BR = $(MAKE) -C buildroot O=$(RIVET_OUT) BR2_EXTERNAL=$(CURDIR)/external BR2_DL_DIR=$(RIVET_DL)
+FEATHER_OUT ?= $(CURDIR)/build/$(BOARD)
+FEATHER_DL  ?= $(CURDIR)/dl
+BR = $(MAKE) -C buildroot O=$(FEATHER_OUT) BR2_EXTERNAL=$(CURDIR)/external BR2_DL_DIR=$(FEATHER_DL)
 
-all: $(RIVET_OUT)/.config
+all: $(FEATHER_OUT)/.config
 	$(BR)
 
-$(RIVET_OUT)/.config: external/configs/rivet_$(BOARD)_defconfig
-	$(BR) rivet_$(BOARD)_defconfig
+$(FEATHER_OUT)/.config: external/configs/feather_$(BOARD)_defconfig
+	$(BR) feather_$(BOARD)_defconfig
 
 %:
 	$(BR) $@

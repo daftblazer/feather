@@ -1,4 +1,4 @@
-//! rivet-init: PID 1 of Rivet.
+//! feather-init: PID 1 of Feather.
 //!
 //! Stage 1 (first boot): bring up the panel, draw a test pattern, play a tone
 //! on the speaker and show every button and stick event, so the hardware can
@@ -17,11 +17,11 @@ fn main() {
     }
     let boot = uptime();
     let started = Instant::now();
-    log(&format!("rivet-init: started {boot:.2}s after kernel start"));
+    log(&format!("feather-init: started {boot:.2}s after kernel start"));
 
     let mut screen = match display::Screen::open() {
         Ok(s) => s,
-        Err(e) => halt(&format!("rivet-init: no display: {e}")),
+        Err(e) => halt(&format!("feather-init: no display: {e}")),
     };
     let mut status = Status { boot, first_frame: 0.0, sound: String::new(), last: Vec::new(), axes: Vec::new() };
     status.first_frame = boot + started.elapsed().as_secs_f64();
@@ -128,7 +128,7 @@ fn save_log(st: &Status) {
         libc::mount(std::ptr::null(), c("/").as_ptr(), std::ptr::null(), libc::MS_REMOUNT | flags, std::ptr::null())
     };
     if remount(0) != 0 {
-        log("rivet-init: cannot remount / read-write for the log");
+        log("feather-init: cannot remount / read-write for the log");
         return;
     }
     let mut out = format!("init {:.3}s  first frame {:.3}s\nsound: {}\n\n", st.boot, st.first_frame, st.sound);
@@ -164,10 +164,10 @@ fn kmsg_dump() -> String {
 }
 
 fn power_off() -> ! {
-    log("rivet-init: powering off");
+    log("feather-init: powering off");
     unsafe {
         libc::sync();
         libc::reboot(libc::RB_POWER_OFF);
     }
-    halt("rivet-init: power off failed");
+    halt("feather-init: power off failed");
 }

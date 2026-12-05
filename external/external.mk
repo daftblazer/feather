@@ -1,1 +1,1 @@
-include $(sort $(wildcard $(BR2_EXTERNAL_RIVET_PATH)/package/*/*.mk))
+include $(sort $(wildcard $(BR2_EXTERNAL_FEATHER_PATH)/package/*/*.mk))

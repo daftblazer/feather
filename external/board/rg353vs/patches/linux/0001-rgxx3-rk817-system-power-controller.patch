@@ -1,4 +1,4 @@
-From: Rivet
+From: Feather
 Subject: [PATCH] arm64: dts: rockchip: rgxx3: let the RK817 power the device off
 
 Without system-power-controller the kernel falls back to PSCI SYSTEM_OFF,

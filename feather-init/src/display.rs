@@ -93,7 +93,7 @@ impl Screen {
 
         let mut y = bar_h + 36;
         let lines = [
-            format!("RIVET  {}x{}", w, h),
+            format!("FEATHER  {}x{}", w, h),
             format!("init {:.2}s  frame {:.2}s", st.boot, st.first_frame),
             format!("sound: {}", st.sound),
             format!("pressed: {}", st.last.join(" ")),

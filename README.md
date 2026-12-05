@@ -1,4 +1,4 @@
-# Rivet
+# Feather
 
 A one-game handheld OS. Power on, and the game is running: no menu, no list,
 no frontend. The system lives on the card in slot 1; the game lives on its own

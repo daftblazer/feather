@@ -1,4 +1,4 @@
-# Everything the RG353VS needs is built in: Rivet has no module loader.
+# Everything the RG353VS needs is built in: Feather has no module loader.
 # CONFIG_MODULES is not set
 CONFIG_DEVTMPFS=y
 CONFIG_DEVTMPFS_MOUNT=y

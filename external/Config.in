@@ -1,1 +1,1 @@
-source "$BR2_EXTERNAL_RIVET_PATH/package/rivet-init/Config.in"
+source "$BR2_EXTERNAL_FEATHER_PATH/package/feather-init/Config.in"
