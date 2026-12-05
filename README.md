@@ -68,7 +68,7 @@ is empty or has more than one game, Feather tells you on screen.
 
 | Button | What it does |
 |---|---|
-| Power | Saves, unmounts the cartridge and turns off |
+| Power | Turns off. The game's own save is written to the cartridge first; there are no save states yet. |
 | Volume up / down | Volume |
 | F + volume up / down | Brightness |
 | Hold Select at power-on | Hardware test screen (buttons, sticks, sound) |
@@ -137,6 +137,7 @@ settings and BIOS files.
 
 ## Planned
 
+- Power off and pick up right where you left off (save states on power-off).
 - More emulators, starting with PlayStation.
 - GPU support (for PS1 and shaders). Game Boy games will keep booting just as fast.
 - Suspend and resume, battery warnings, rumble and headphone switching.
