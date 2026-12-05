@@ -231,9 +231,17 @@ fn flush(force: bool) {
     });
 }
 
+static PERSIST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether /data is mounted (settings and the boot log live there).
+pub fn persistent() -> bool {
+    PERSIST.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// Mounts /data, applies the saved volume and brightness and starts the system-key thread.
 pub fn start() {
     let persist = mount_data();
+    PERSIST.store(persist, std::sync::atomic::Ordering::Relaxed);
     let settings = if persist { Settings::parse(&std::fs::read_to_string(SETTINGS).unwrap_or_default()) } else { Settings::default() };
     crate::log(&format!("feather-init: settings {} ({settings:?})", if persist { "from /data" } else { "not persistent" }));
     apply_volume(settings.volume);

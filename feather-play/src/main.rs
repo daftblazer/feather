@@ -77,6 +77,23 @@ fn sync_save(core: &mut Core, save: &mut Option<save::SaveFile>) {
     }
 }
 
+/// Seconds since the SoC's generic timer started at power-on (0 off aarch64).
+fn since_power_on() -> f64 {
+    #[cfg(target_arch = "aarch64")]
+    {
+        let (cnt, frq): (u64, u64);
+        // SAFETY: side-effect-free reads of the virtual counter and its frequency (EL0 access is on).
+        unsafe {
+            std::arch::asm!("isb", "mrs {0}, cntvct_el0", out(reg) cnt);
+            std::arch::asm!("mrs {0}, cntfrq_el0", out(reg) frq);
+        }
+        if frq > 0 {
+            return cnt as f64 / frq as f64;
+        }
+    }
+    0.0
+}
+
 /// Seconds between the statistics lines in the log.
 const STATS_SECS: f64 = 10.0;
 
@@ -125,6 +142,10 @@ fn play(core: &mut Core, av: &libretro::AvInfo, save: &mut Option<save::SaveFile
         }
         worst = worst.max(t.elapsed());
         frames += 1;
+        if frames == 1 {
+            let up = std::fs::read_to_string("/proc/uptime").ok().and_then(|u| u.split(' ').next()?.parse::<f64>().ok());
+            eprintln!("feather-play: first frame {:.2}s after kernel start, {:.2}s after power-on", up.unwrap_or(0.0), since_power_on());
+        }
         if n % SAVE_CHECK_FRAMES == 0 {
             sync_save(core, save);
         }

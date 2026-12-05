@@ -17,7 +17,11 @@ use std::time::Instant;
 
 const PLAYER: &str = "/usr/bin/feather-play";
 const CORE_DIR: &str = "/usr/lib/libretro";
-const LOG_FILE: &str = "/cart/feather-log.txt";
+/// The boot log: on the system card's data partition, so a development cycle (flash, boot,
+/// read the log) needs only that card; on the cartridge when /data is missing.
+fn log_file() -> &'static str {
+    if system::persistent() { "/data/feather-log.txt" } else { "/cart/feather-log.txt" }
+}
 const KEY_SELECT: u16 = 0x13a;
 /// At most this many restarts of a crashing game within `RESTART_WINDOW` seconds.
 const MAX_RESTARTS: usize = 3;
@@ -31,7 +35,7 @@ fn main() {
     system::start();
     let boot = uptime();
     let started = Instant::now();
-    log(&format!("feather-init: started {boot:.2}s after kernel start"));
+    log(&format!("feather-init: started {boot:.2}s after kernel start, {:.2}s after power-on", since_power_on()));
     let pads = input::Inputs::open();
     if pads.key_held(KEY_SELECT) {
         hardware_test(boot, started, pads);
@@ -72,7 +76,7 @@ fn play(rom: &str, core: &str) -> String {
     let mut budget = cart::RestartBudget::new(MAX_RESTARTS, RESTART_WINDOW);
     loop {
         // The player must be the only DRM master, so feather-init holds no display here.
-        let log_file = std::fs::OpenOptions::new().create(true).append(true).open(LOG_FILE);
+        let log_file = std::fs::OpenOptions::new().create(true).append(true).open(log_file());
         let mut cmd = Command::new(PLAYER);
         cmd.arg(format!("{CORE_DIR}/{core}")).arg(format!("/cart/{rom}")).stdin(Stdio::null()).stdout(Stdio::null());
         if let Ok(f) = log_file {
@@ -237,17 +241,54 @@ fn write_log(boot: f64, first_frame: &str, what: &str) {
     for f in ["/proc/asound/cards", "/proc/asound/pcm"] {
         out += &format!("== {f}\n{}\n", std::fs::read_to_string(f).unwrap_or_default());
     }
+    out += "== bound drivers (bus device driver)\n";
+    out += &bound_drivers();
     out += "== kernel log\n";
     out += &kmsg_dump();
     out += "== feather\n";
-    let _ = std::fs::write(LOG_FILE, out);
+    let _ = std::fs::write(log_file(), out);
 }
 
 fn append_log(line: &str) {
     use std::io::Write;
-    if let Ok(mut f) = std::fs::OpenOptions::new().append(true).open(LOG_FILE) {
+    if let Ok(mut f) = std::fs::OpenOptions::new().append(true).open(log_file()) {
         let _ = f.write_all(line.as_bytes());
     }
+}
+
+/// Every device that has a driver, as "bus device driver" lines: what the kernel config must keep.
+fn bound_drivers() -> String {
+    let mut lines = Vec::new();
+    for bus in std::fs::read_dir("/sys/bus").into_iter().flatten().flatten() {
+        let bus_name = bus.file_name().to_string_lossy().into_owned();
+        for dev in std::fs::read_dir(bus.path().join("devices")).into_iter().flatten().flatten() {
+            if let Ok(drv) = std::fs::read_link(dev.path().join("driver")) {
+                let drv = drv.file_name().map(|d| d.to_string_lossy().into_owned()).unwrap_or_default();
+                lines.push(format!("{bus_name} {} {drv}\n", dev.file_name().to_string_lossy()));
+            }
+        }
+    }
+    lines.sort();
+    lines.concat()
+}
+
+/// Seconds since the SoC's generic timer started, which is at power-on: covers the boot ROM,
+/// TPL/SPL, TF-A and U-Boot as well as the kernel.
+pub fn since_power_on() -> f64 {
+    #[cfg(target_arch = "aarch64")]
+    {
+        let (cnt, frq): (u64, u64);
+        // SAFETY: reading the virtual counter and its frequency has no side effects; Linux
+        // enables EL0 access for the vDSO.
+        unsafe {
+            std::arch::asm!("isb", "mrs {0}, cntvct_el0", out(reg) cnt);
+            std::arch::asm!("mrs {0}, cntfrq_el0", out(reg) frq);
+        }
+        if frq > 0 {
+            return cnt as f64 / frq as f64;
+        }
+    }
+    0.0
 }
 
 /// Everything currently in the kernel's ring buffer, one message per line.
