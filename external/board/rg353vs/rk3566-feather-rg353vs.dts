@@ -37,3 +37,28 @@
 &panel {
 	compatible = "anbernic,rg353v-panel-v2";
 };
+
+/*
+ * Boot time. The SD slots skip UHS-I: its voltage switch and tuning cost 150-270 ms per card at
+ * every boot, and Feather reads a few MB (programs, one ROM), well within High Speed's 25 MB/s.
+ * Nothing drives HDMI or Wi-Fi in this kernel, so their nodes would only retry deferred probes.
+ */
+&sdmmc0 {
+	/delete-property/ sd-uhs-sdr104;
+};
+
+&sdmmc1 {
+	/delete-property/ sd-uhs-sdr104;
+};
+
+&sdmmc2 {
+	status = "disabled";
+};
+
+&hdmi {
+	status = "disabled";
+};
+
+&hdmi_sound {
+	status = "disabled";
+};

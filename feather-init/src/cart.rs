@@ -121,12 +121,13 @@ fn try_mount(dev: &str, fs: &str) -> bool {
 pub fn mount() -> Result<String, String> {
     let root = root_disk();
     let mut disks = Vec::new();
-    for _ in 0..25 {
+    // Up to 5 s, checked often: the game starts the moment the card is there.
+    for _ in 0..500 {
         disks = cartridge_disks(&block_names(), &root);
         if !disks.is_empty() {
             break;
         }
-        std::thread::sleep(std::time::Duration::from_millis(200));
+        std::thread::sleep(std::time::Duration::from_millis(10));
     }
     if disks.is_empty() {
         return Err("no card".into());

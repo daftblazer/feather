@@ -298,7 +298,17 @@ pub fn shutdown(record: &str) {
         libc::umount2(dst.as_ptr(), 0)
     };
     if rc != 0 {
-        crate::log(&format!("feather-init: /data unmount failed: {} (open: {})", std::io::Error::last_os_error(), crate::cart::open_under(DATA_DIR)));
+        // Still mounted read-write: note why in the record, then at least leave the journal clean.
+        let why = format!("/data unmount failed: {} (open: {})", std::io::Error::last_os_error(), crate::cart::open_under(DATA_DIR));
+        crate::log(&format!("feather-init: {why}"));
+        if persistent() {
+            let _ = std::fs::write(format!("{DATA_DIR}/shutdown.txt"), format!("{record}; {why}\n"));
+        }
+        let none = CString::new("none").unwrap();
+        unsafe {
+            libc::sync();
+            libc::mount(none.as_ptr(), dst.as_ptr(), std::ptr::null(), libc::MS_REMOUNT | libc::MS_RDONLY, std::ptr::null());
+        }
     }
 }
 
