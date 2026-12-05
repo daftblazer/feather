@@ -25,20 +25,25 @@ pub struct Screen {
     pitch: usize,
 }
 
-/// The panel switched on early in the background (see wake); taken by the first user.
-static WOKEN: std::sync::Mutex<Option<std::thread::JoinHandle<Option<File>>>> = std::sync::Mutex::new(None);
+/// The display wake() opened; handed out at once, while its own thread may still be switching
+/// the panel on (DRM serialises that with whatever the new owner does next).
+static WOKEN: std::sync::Mutex<Option<File>> = std::sync::Mutex::new(None);
 
-/// Switches the panel on (black) in the background: its power-up delays then overlap the rest
-/// of the boot instead of the player's first mode-set.
+/// Opens the display and switches the panel on (black) in the background: its power-up delays
+/// then overlap the rest of the boot instead of the player's first mode-set.
 pub fn wake() {
-    let t = std::thread::spawn(|| Screen::open_card().ok().map(|s| s.card.0));
-    *WOKEN.lock().unwrap() = Some(t);
+    let Ok(f) = OpenOptions::new().read(true).write(true).open("/dev/dri/card0") else { return };
+    let Ok(dup) = f.try_clone() else { return };
+    *WOKEN.lock().unwrap() = Some(f);
+    // The same DRM file through a second descriptor, closed once the panel is on.
+    std::thread::spawn(move || {
+        let _ = Screen::setup(Card(dup));
+    });
 }
 
-/// The display wake() opened (and DRM master on it), once it is on; None if it failed or was taken.
+/// The display wake() opened (DRM master), without waiting for the panel; None if taken.
 pub fn take_woken() -> Option<File> {
-    let t = WOKEN.lock().unwrap().take()?;
-    t.join().ok().flatten()
+    WOKEN.lock().unwrap().take()
 }
 
 impl Screen {
