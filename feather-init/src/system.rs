@@ -124,6 +124,15 @@ pub fn scale_step(step: u32, steps: u32, lo: i64, hi: i64) -> i64 {
     lo + (hi - lo) * step as i64 / steps as i64
 }
 
+/// Attenuation of the quietest audible step; the top step is 0 dB.
+const VOLUME_FLOOR_MILLIBEL: i64 = -4800;
+
+/// The level of a volume step in millibels: even steps from the floor (step 1) to 0 dB (top).
+pub fn volume_millibel(step: u32) -> i64 {
+    let s = step.clamp(1, VOLUME_STEPS) as i64;
+    VOLUME_FLOOR_MILLIBEL * (VOLUME_STEPS as i64 - s) / (VOLUME_STEPS as i64 - 1)
+}
+
 /// The backlight value of a brightness step; never 0.
 pub fn backlight_value(step: u32, max: u64) -> u64 {
     (max * step as u64 / BRIGHTNESS_STEPS as u64).max(1)
@@ -153,8 +162,16 @@ fn apply_volume(step: u32) {
             if !se.has_playback_volume() || (pass == 0 && !master) {
                 continue;
             }
+            // Even decibel steps over the audible part of the range (the raw range reaches about
+            // -95 dB, so raw-linear steps leave the bottom third silent); step 0 is the minimum.
             let (lo, hi) = se.get_playback_volume_range();
-            let _ = se.set_playback_volume_all(scale_step(step, VOLUME_STEPS, lo, hi));
+            let set_db = step > 0
+                && se
+                    .set_playback_db_all(alsa::mixer::MilliBel(volume_millibel(step)), alsa::Round::Floor)
+                    .is_ok();
+            if !set_db {
+                let _ = se.set_playback_volume_all(scale_step(step, VOLUME_STEPS, lo, hi));
+            }
             any = true;
         }
         if any {
@@ -315,5 +332,19 @@ mod tests {
         assert_eq!(k.event(KEY_VOL_DOWN, true, t), Some(Action::Brightness(-1)));
         k.event(KEY_MODE, false, t);
         assert_eq!(k.event(KEY_VOL_DOWN, true, t), Some(Action::Volume(-1)));
+    }
+}
+
+#[cfg(test)]
+mod volume_db_tests {
+    use super::*;
+
+    #[test]
+    fn volume_steps_are_even_decibels() {
+        assert_eq!(volume_millibel(VOLUME_STEPS), 0);
+        assert_eq!(volume_millibel(1), VOLUME_FLOOR_MILLIBEL);
+        let a = volume_millibel(5) - volume_millibel(4);
+        let b = volume_millibel(12) - volume_millibel(11);
+        assert!((a - b).abs() <= 1);
     }
 }
