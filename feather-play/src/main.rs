@@ -103,6 +103,43 @@ fn since_power_on() -> f64 {
     0.0
 }
 
+/// The CPU's governor, current clock and the time spent at each clock so far, for the log.
+fn cpu_state() -> String {
+    let rd = |f: &str| std::fs::read_to_string(format!("{CPUFREQ}/{f}")).map(|s| s.trim().replace('\n', " ")).unwrap_or_else(|_| "?".into());
+    format!("{} {} kHz, time_in_state [{}]; {}", rd("scaling_governor"), rd("scaling_cur_freq"), rd("stats/time_in_state"), battery())
+}
+
+/// Battery draw from the PMIC's fuel gauge (the RK817 reports current_avg/voltage_avg, in uA and
+/// uV), for the log.
+fn battery() -> String {
+    let Ok(dir) = std::fs::read_dir("/sys/class/power_supply") else { return "battery ?".into() };
+    for e in dir.flatten() {
+        let rd = |f: &str| std::fs::read_to_string(e.path().join(f)).ok().and_then(|s| s.trim().parse::<f64>().ok());
+        if let (Some(i), Some(v)) = (rd("current_avg").or(rd("current_now")), rd("voltage_avg").or(rd("voltage_now"))) {
+            let status = std::fs::read_to_string(e.path().join("status")).unwrap_or_default();
+            return format!("battery {:.0} mA at {:.2} V = {:.2} W ({})", i / 1000.0, v / 1e6, (i / 1e6 * v / 1e6).abs(), status.trim());
+        }
+    }
+    "battery ?".into()
+}
+
+const CPUFREQ: &str = "/sys/devices/system/cpu/cpufreq/policy0";
+/// The lowest CPU clock while a game runs. schedutil alone reads frame-paced work (a few ms,
+/// then a wait for vblank) as light load and sat at 600-816 MHz, so mGBA missed frames and the
+/// sound ran dry. Measured with mGBA on the device (whole-device draw, 10 s windows): full clock
+/// 2.0 W; fixed 1.416 GHz 1.59 W; fixed 1.104 GHz 1.43 W; schedutil with this floor 1.36 W; all
+/// with no late frames.
+const PLAY_MIN_KHZ: &str = "1104000";
+
+/// The boot runs at the full clock (the kernel's default governor); the game runs on schedutil
+/// above PLAY_MIN_KHZ.
+fn play_clock() {
+    let r = std::fs::write(format!("{CPUFREQ}/scaling_governor"), "schedutil").and_then(|_| std::fs::write(format!("{CPUFREQ}/scaling_min_freq"), PLAY_MIN_KHZ));
+    if let Err(e) = r {
+        eprintln!("feather-play: clock setting failed: {e}");
+    }
+}
+
 /// Seconds between the statistics lines in the log.
 const STATS_SECS: f64 = 10.0;
 
@@ -120,6 +157,9 @@ fn play(core: &mut Core, av: &libretro::AvInfo, save: &mut Option<save::SaveFile
     let period = Duration::from_secs_f64(1.0 / refresh);
     let mut next = Instant::now();
     let (mut frames, mut worst) = (0u64, Duration::ZERO);
+    play_clock();
+    // For the log: the core's and the display path's time per frame, frames over budget.
+    let (mut run_sum, mut run_max, mut show_max, mut late) = (Duration::ZERO, Duration::ZERO, Duration::ZERO, 0u32);
     let mut stats_at = Instant::now();
     let mut samples = Vec::new();
     for n in 1u64.. {
@@ -138,6 +178,9 @@ fn play(core: &mut Core, av: &libretro::AvInfo, save: &mut Option<save::SaveFile
         }
         libretro::set_pad(pads.pad());
         core.run();
+        let ran = t.elapsed();
+        run_sum += ran;
+        run_max = run_max.max(ran);
         libretro::take_audio(&mut samples);
         if let Some(s) = sound.as_mut() {
             s.push(&samples);
@@ -148,7 +191,12 @@ fn play(core: &mut Core, av: &libretro::AvInfo, save: &mut Option<save::SaveFile
                 return Err(format!("video: {e}"));
             }
         }
-        worst = worst.max(t.elapsed());
+        let took = t.elapsed();
+        show_max = show_max.max(took - ran);
+        if took > period {
+            late += 1;
+        }
+        worst = worst.max(took);
         frames += 1;
         if n == 1 {
             let up = std::fs::read_to_string("/proc/uptime").ok().and_then(|u| u.split(' ').next()?.parse::<f64>().ok());
@@ -167,8 +215,16 @@ fn play(core: &mut Core, av: &libretro::AvInfo, save: &mut Option<save::SaveFile
                 None => "no audio".into(),
             };
             eprintln!("feather-play: stats frames {frames}, worst frame {:.1} ms, {audio}", worst.as_secs_f64() * 1000.0);
+            eprintln!(
+                "feather-play: core avg {:.2} ms, max {:.2} ms; display max {:.2} ms; late {late}; cpu {}",
+                run_sum.as_secs_f64() * 1000.0 / frames.max(1) as f64,
+                run_max.as_secs_f64() * 1000.0,
+                show_max.as_secs_f64() * 1000.0,
+                cpu_state()
+            );
             frames = 0;
             worst = Duration::ZERO;
+            (run_sum, run_max, show_max, late) = (Duration::ZERO, Duration::ZERO, Duration::ZERO, 0);
         }
     }
     Ok(())

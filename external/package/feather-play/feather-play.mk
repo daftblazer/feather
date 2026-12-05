@@ -17,4 +17,8 @@ define FEATHER_PLAY_FETCH_CRATES
 endef
 FEATHER_PLAY_PRE_BUILD_HOOKS += FEATHER_PLAY_FETCH_CRATES
 
+# Keep the build machine's paths out of the binary (panic messages carry source paths).
+FEATHER_PLAY_CARGO_ENV = \
+	RUSTFLAGS="--remap-path-prefix=$(BR_CARGO_HOME)=/cargo --remap-path-prefix=$(@D)=/src"
+
 $(eval $(cargo-package))

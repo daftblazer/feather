@@ -47,6 +47,19 @@ emulator. There's no systemd, shell or login.
 in the background right away and passes the open display to the emulator. The settings
 partition gets mounted while the cartridge card is still being detected.
 
+## Download
+
+Grab `feather-<version>-rg353vs.img.xz` from the
+[Releases](https://github.com/daftblazer/feather/releases) page and write it to a microSD card
+with [balenaEtcher](https://etcher.balena.io/) or Raspberry Pi Imager (both take the `.xz`
+file as is), or from a terminal:
+
+```sh
+xzcat feather-0.1-rg353vs.img.xz | sudo dd of=/dev/sdX bs=4M conv=fsync status=progress
+```
+
+Put the card in slot 1 (the one labelled TF1/INT), a cartridge card in slot 2, and power on.
+
 ## Using it
 
 **Making a cartridge:** format an SD card as FAT32 or exFAT and put exactly one `.gb`, `.gbc`

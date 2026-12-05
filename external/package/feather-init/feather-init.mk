@@ -22,4 +22,8 @@ define FEATHER_INIT_LINK_INIT
 endef
 FEATHER_INIT_POST_INSTALL_TARGET_HOOKS += FEATHER_INIT_LINK_INIT
 
+# Keep the build machine's paths out of the binary (panic messages carry source paths).
+FEATHER_INIT_CARGO_ENV = \
+	RUSTFLAGS="--remap-path-prefix=$(BR_CARGO_HOME)=/cargo --remap-path-prefix=$(@D)=/src"
+
 $(eval $(cargo-package))
