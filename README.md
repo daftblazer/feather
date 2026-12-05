@@ -55,7 +55,7 @@ with [balenaEtcher](https://etcher.balena.io/) or Raspberry Pi Imager (both take
 file as is), or from a terminal:
 
 ```sh
-xzcat feather-0.1-rg353vs.img.xz | sudo dd of=/dev/sdX bs=4M conv=fsync status=progress
+xzcat feather-0.1-alpha-rg353vs.img.xz | sudo dd of=/dev/sdX bs=4M conv=fsync status=progress
 ```
 
 Put the card in slot 1, a cartridge card in slot 2, and power on.
