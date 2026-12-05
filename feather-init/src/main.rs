@@ -254,14 +254,6 @@ fn write_log(boot: f64, first_frame: &str, what: &str) {
     out += &kmsg_dump();
     out += "== feather\n";
     let _ = std::fs::write(log_file(), out);
-    // The device tree as the bootloader handed it to Linux (with its per-unit fixups), kept for
-    // building a boot path that skips U-Boot proper.
-    if system::persistent() {
-        if std::fs::copy("/sys/firmware/fdt", "/data/boot.dtb").is_ok() {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = std::fs::set_permissions("/data/boot.dtb", std::fs::Permissions::from_mode(0o644));
-        }
-    }
 }
 
 fn append_log(line: &str) {

@@ -250,10 +250,11 @@ pub fn start() {
     } else if persist {
         crate::log("feather-init: last power-off: no record (power cut or crash)");
     }
-    apply_volume(settings.volume);
-    apply_brightness(settings.brightness);
     *STORE.lock().unwrap() = Some(Store { settings, dirty: false, written: Instant::now(), persist });
-    let _ = std::thread::Builder::new().name("syskeys".into()).spawn(|| {
+    let _ = std::thread::Builder::new().name("syskeys".into()).spawn(move || {
+        // Off the boot path: opening the mixer takes ~40 ms, and the game needs neither yet.
+        apply_volume(settings.volume);
+        apply_brightness(settings.brightness);
         // Own descriptors: the player reads the same devices (not exclusively) at the same time.
         let mut pads = Inputs::open();
         let mut keys = Keys::default();
