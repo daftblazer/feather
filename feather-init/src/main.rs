@@ -93,15 +93,12 @@ fn play(rom: &str, core: &str) -> String {
         let panel = display::take_woken();
         if let Some(f) = &panel {
             use std::os::fd::AsRawFd;
-            use std::os::unix::process::CommandExt;
             let fd = f.as_raw_fd();
             cmd.env("FEATHER_DRM_FD", fd.to_string());
-            // SAFETY: only fcntl between fork and exec, which is async-signal-safe.
+            // Inheritable for this one spawn (init's copy closes right after). Not pre_exec: that
+            // makes std fork through an AF_UNIX socketpair, and this kernel has no networking.
             unsafe {
-                cmd.pre_exec(move || {
-                    libc::fcntl(fd, libc::F_SETFD, 0);
-                    Ok(())
-                });
+                libc::fcntl(fd, libc::F_SETFD, 0);
             }
         }
         let child = cmd.spawn();
