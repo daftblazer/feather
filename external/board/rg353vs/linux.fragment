@@ -60,3 +60,7 @@ CONFIG_NLS_ISO8859_1=y
 CONFIG_NLS_UTF8=y
 CONFIG_BLK_DEV=y
 CONFIG_MMC_BLOCK=y
+# Nothing on the panel but the game: no kernel text console (messages go to the log)
+# CONFIG_FRAMEBUFFER_CONSOLE is not set
+# Leftover legacy USB gadget from the generic config
+# CONFIG_USB_MASS_STORAGE is not set
