@@ -1,0 +1,62 @@
+From: Feather
+Subject: [PATCH] spl: atf: boot a Linux kernel from the FIT as BL33 (falcon)
+
+With no U-Boot image in the FIT, take a Linux kernel as BL33 and pass it the
+device tree in x0, so SPL -> TF-A -> Linux skips U-Boot proper.
+---
+--- a/common/spl/spl_atf.c
++++ b/common/spl/spl_atf.c
+@@ -41,6 +41,17 @@
+ 	struct entry_point_info bl31_ep_info;
+ };
+ 
++/*
++ * Falcon boot: when the FIT carries Linux instead of U-Boot, BL31 starts the kernel, which
++ * takes its device tree in x0 (U-Boot proper takes the boot CPU's MPIDR there instead).
++ */
++static ulong bl33_linux_fdt;
++
++static ulong bl33_arg0(void)
++{
++	return bl33_linux_fdt ? bl33_linux_fdt : 0xffff & read_mpidr();
++}
++
+ struct bl31_params *bl2_plat_get_bl31_params_default(ulong bl32_entry,
+ 						     ulong bl33_entry,
+ 						     ulong fdt_addr)
+@@ -88,7 +99,7 @@
+ 		       ATF_EP_NON_SECURE);
+ 
+ 	/* BL33 expects to receive the primary CPU MPID (through x0) */
+-	bl33_ep_info->args.arg0 = 0xffff & read_mpidr();
++	bl33_ep_info->args.arg0 = bl33_arg0();
+ 	bl33_ep_info->pc = bl33_entry;
+ 	bl33_ep_info->spsr = SPSR_64(MODE_EL2, MODE_SP_ELX,
+ 				     DISABLE_ALL_EXECPTIONS);
+@@ -163,7 +174,7 @@
+ 		       ATF_VERSION_2, ATF_EP_NON_SECURE);
+ 
+ 	/* BL33 expects to receive the primary CPU MPID (through x0) */
+-	bl_params_node->ep_info->args.arg0 = 0xffff & read_mpidr();
++	bl_params_node->ep_info->args.arg0 = bl33_arg0();
+ 	bl_params_node->ep_info->pc = bl33_entry;
+ 	bl_params_node->ep_info->spsr = SPSR_64(MODE_EL2, MODE_SP_ELX,
+ 						DISABLE_ALL_EXECPTIONS);
+@@ -290,8 +301,16 @@
+ 	 */
+ 
+ 	node = spl_fit_images_find(blob, IH_OS_U_BOOT);
+-	if (node >= 0)
++	if (node >= 0) {
+ 		bl33_entry = spl_fit_images_get_entry(blob, node);
++	} else {
++		/* No U-Boot in the FIT: a Linux kernel, if there is one, is BL3-3. */
++		node = spl_fit_images_find(blob, IH_OS_LINUX);
++		if (node >= 0) {
++			bl33_entry = spl_fit_images_get_entry(blob, node);
++			bl33_linux_fdt = (ulong)blob;
++		}
++	}
+ 
+ 	/*
+ 	 * If ATF_NO_PLATFORM_PARAM is set, we override the platform

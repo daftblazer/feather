@@ -1,8 +1,7 @@
 #!/bin/sh
-# Puts the boot menu next to the kernel; runs after the target tree is assembled.
+# Runs after the target tree is assembled.
 set -e
 BOARD_DIR="$(dirname "$0")"
-install -m 0644 -D "$BOARD_DIR"/extlinux.conf "$TARGET_DIR"/boot/extlinux/extlinux.conf
 
 # Boot ROMs from the builder's own dumps; they are never part of the repository. Without
 # FEATHER_BIOS_DIR the cores simply skip the boot animation.

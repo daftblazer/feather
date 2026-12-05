@@ -1,0 +1,28 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
+/*
+ * Feather boots without U-Boot proper (SPL -> TF-A -> Linux), so the fixups U-Boot proper would
+ * make to the device tree at boot are made here at build time instead. They match what it
+ * passed to Linux on an RG353VS (captured from /sys/firmware/fdt).
+ */
+#include "rockchip/rk3566-anbernic-rg353vs.dts"
+
+/ {
+	/* 1 GB of RAM; the first 2 MB stay with TF-A */
+	memory@200000 {
+		device_type = "memory";
+		reg = <0x0 0x00200000 0x0 0x3fe00000>;
+	};
+
+	chosen {
+		bootargs = "root=PARTUUID=46454154-01 rootwait ro quiet initcall_debug log_buf_len=4M";
+	};
+};
+
+/*
+ * Panel: the RG353VS shipped with two. U-Boot tells them apart by asking the panel for its ID;
+ * this build is for the Sitronix ST7703 one ("panel v2"). For the NewVision NV3051D one, drop
+ * this override.
+ */
+&panel {
+	compatible = "anbernic,rg353v-panel-v2";
+};
