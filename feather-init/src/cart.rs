@@ -149,12 +149,29 @@ pub fn mount() -> Result<String, String> {
     Err(format!("cannot read the card ({})", tried.join(", ")))
 }
 
-pub fn unmount() {
+/// Unmounts the cartridge; returns what happened, for the shutdown record.
+pub fn unmount() -> String {
     let dst = CString::new(MOUNT_POINT).unwrap();
-    unsafe {
+    let rc = unsafe {
         libc::sync();
-        libc::umount2(dst.as_ptr(), 0);
+        libc::umount2(dst.as_ptr(), 0)
+    };
+    if rc == 0 { "cart unmounted".into() } else { format!("cart unmount failed: {} (open: {})", std::io::Error::last_os_error(), open_under(MOUNT_POINT)) }
+}
+
+/// Files any process has open under `dir`, from /proc/*/fd (empty when none).
+pub fn open_under(dir: &str) -> String {
+    let mut found = Vec::new();
+    for p in std::fs::read_dir("/proc").into_iter().flatten().flatten() {
+        for fd in std::fs::read_dir(p.path().join("fd")).into_iter().flatten().flatten() {
+            if let Ok(t) = std::fs::read_link(fd.path()) {
+                if t.starts_with(dir) {
+                    found.push(format!("pid {} {}", p.file_name().to_string_lossy(), t.display()));
+                }
+            }
+        }
     }
+    found.join(", ")
 }
 
 /// File names in the card's top folder.

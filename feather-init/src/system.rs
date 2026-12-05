@@ -244,6 +244,12 @@ pub fn start() {
     PERSIST.store(persist, std::sync::atomic::Ordering::Relaxed);
     let settings = if persist { Settings::parse(&std::fs::read_to_string(SETTINGS).unwrap_or_default()) } else { Settings::default() };
     crate::log(&format!("feather-init: settings {} ({settings:?})", if persist { "from /data" } else { "not persistent" }));
+    if let Ok(last) = std::fs::read_to_string(format!("{DATA_DIR}/shutdown.txt")) {
+        crate::log(&format!("feather-init: last power-off: {}", last.trim()));
+        let _ = std::fs::remove_file(format!("{DATA_DIR}/shutdown.txt"));
+    } else if persist {
+        crate::log("feather-init: last power-off: no record (power cut or crash)");
+    }
     apply_volume(settings.volume);
     apply_brightness(settings.brightness);
     *STORE.lock().unwrap() = Some(Store { settings, dirty: false, written: Instant::now(), persist });
@@ -279,12 +285,20 @@ pub fn start() {
 }
 
 /// Writes pending changes and unmounts /data; call before powering off.
-pub fn shutdown() {
+/// Saves the settings and unmounts /data. `record` (what happened earlier in the shutdown) is
+/// written to /data/shutdown.txt first, so the next boot can log how the last power-off went.
+pub fn shutdown(record: &str) {
     flush(true);
+    if persistent() {
+        let _ = std::fs::write(format!("{DATA_DIR}/shutdown.txt"), format!("{record}\n"));
+    }
     let dst = CString::new(DATA_DIR).unwrap();
-    unsafe {
+    let rc = unsafe {
         libc::sync();
-        libc::umount2(dst.as_ptr(), 0);
+        libc::umount2(dst.as_ptr(), 0)
+    };
+    if rc != 0 {
+        crate::log(&format!("feather-init: /data unmount failed: {} (open: {})", std::io::Error::last_os_error(), crate::cart::open_under(DATA_DIR)));
     }
 }
 

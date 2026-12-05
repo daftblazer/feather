@@ -6,3 +6,8 @@ CONFIG_ENV_IS_NOWHERE=y
 CONFIG_BOOTSTAGE=y
 CONFIG_BOOTSTAGE_FDT=y
 CONFIG_CMD_FDT=y
+# SPL's timings too: SPL stashes its records in DRAM (an address nothing loads to) and U-Boot
+# proper picks them up, so the boot log covers SPL (FIT load, model detection) as well
+CONFIG_SPL_BOOTSTAGE=y
+CONFIG_BOOTSTAGE_STASH=y
+CONFIG_BOOTSTAGE_STASH_ADDR=0x0f000000

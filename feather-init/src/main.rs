@@ -82,7 +82,10 @@ fn play(rom: &str, core: &str) -> String {
         if let Ok(f) = log_file {
             cmd.stderr(f);
         }
-        let reason = match cmd.status() {
+        let status = cmd.status();
+        // The Command still holds the log file (its stderr); close it before anything unmounts.
+        drop(cmd);
+        let reason = match status {
             Ok(st) if st.success() => power_down(),
             Ok(st) => describe_exit(&st),
             Err(e) => format!("cannot start {PLAYER}: {e}"),
@@ -336,8 +339,8 @@ fn kmsg_dump() -> String {
 
 /// Unmounts the cartridge cleanly and powers off.
 fn power_down() -> ! {
-    system::shutdown();
-    cart::unmount();
+    let cart = cart::unmount();
+    system::shutdown(&cart);
     power_off()
 }
 
