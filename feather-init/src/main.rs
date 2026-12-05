@@ -19,13 +19,14 @@ const PLAYER: &str = "/usr/bin/feather-play";
 const CORE_DIR: &str = "/usr/lib/libretro";
 /// The boot log: on the system card's data partition, so a development cycle (flash, boot,
 /// read the log) needs only that card; on the cartridge when /data is missing.
-/// The boot log: on the FEATHER partition (readable on any PC), else the settings partition,
-/// else the cartridge.
+/// The boot log while running: the settings partition (ext4, cheap to write during boot), copied
+/// to the FEATHER partition at power-off so any PC can read it. Without the settings partition it
+/// goes straight to FEATHER, else to the cartridge.
 fn log_file() -> &'static str {
-    if system::share_mounted() {
-        "/feather/feather-log.txt"
-    } else if system::persistent() {
+    if system::persistent() {
         "/data/feather-log.txt"
+    } else if system::share_mounted() {
+        "/feather/feather-log.txt"
     } else {
         "/cart/feather-log.txt"
     }

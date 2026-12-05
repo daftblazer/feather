@@ -257,18 +257,21 @@ fn mount_share() -> bool {
         return false;
     }
     let (src, dst) = (CString::new(dev).unwrap(), CString::new(SHARE_DIR).unwrap());
-    let (ty, opts) = (CString::new("vfat").unwrap(), CString::new("utf8,flush").unwrap());
+    let (ty, opts) = (CString::new("vfat").unwrap(), CString::new("utf8").unwrap());
     unsafe { libc::mount(src.as_ptr(), dst.as_ptr(), ty.as_ptr(), libc::MS_NOATIME, opts.as_ptr() as *const libc::c_void) == 0 }
 }
 
 /// Mounts /data, applies the saved volume and brightness and starts the system-key thread.
 pub fn start() {
+    let t = crate::uptime();
     let share = mount_share();
     SHARE.store(share, std::sync::atomic::Ordering::Relaxed);
     if !share {
         crate::log("feather-init: no FEATHER partition (bios folder and log unavailable)");
     }
+    let t_share = crate::uptime();
     let persist = mount_data();
+    crate::log(&format!("feather-init: FEATHER mounted in {:.0} ms, FEATHERDATA in {:.0} ms", (t_share - t) * 1000.0, (crate::uptime() - t_share) * 1000.0));
     PERSIST.store(persist, std::sync::atomic::Ordering::Relaxed);
     let settings = if persist { Settings::parse(&std::fs::read_to_string(SETTINGS).unwrap_or_default()) } else { Settings::default() };
     crate::log(&format!("feather-init: settings {} ({settings:?})", if persist { "from /data" } else { "not persistent" }));
@@ -318,6 +321,10 @@ pub fn start() {
 /// written to /data/shutdown.txt first, so the next boot can log how the last power-off went.
 pub fn shutdown(record: &str) {
     flush(true);
+    if share_mounted() && persistent() {
+        // The last session's log, where a PC can read it.
+        let _ = std::fs::copy(format!("{DATA_DIR}/feather-log.txt"), format!("{SHARE_DIR}/feather-log.txt"));
+    }
     if share_mounted() {
         let dst = CString::new(SHARE_DIR).unwrap();
         let rc = unsafe {
