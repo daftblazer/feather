@@ -25,9 +25,35 @@ pub struct Screen {
     pitch: usize,
 }
 
+/// The panel switched on early in the background (see wake); taken by the first user.
+static WOKEN: std::sync::Mutex<Option<std::thread::JoinHandle<Option<File>>>> = std::sync::Mutex::new(None);
+
+/// Switches the panel on (black) in the background: its power-up delays then overlap the rest
+/// of the boot instead of the player's first mode-set.
+pub fn wake() {
+    let t = std::thread::spawn(|| Screen::open_card().ok().map(|s| s.card.0));
+    *WOKEN.lock().unwrap() = Some(t);
+}
+
+/// The display wake() opened (and DRM master on it), once it is on; None if it failed or was taken.
+pub fn take_woken() -> Option<File> {
+    let t = WOKEN.lock().unwrap().take()?;
+    t.join().ok().flatten()
+}
+
 impl Screen {
-    /// The first DRM card with a connected output (the GPU node has none).
+    /// The display wake() switched on if still unused, else the first DRM card with a
+    /// connected output (the GPU node has none).
     pub fn open() -> Result<Screen, String> {
+        if let Some(f) = take_woken() {
+            if let Ok(s) = Self::setup(Card(f)) {
+                return Ok(s);
+            }
+        }
+        Self::open_card()
+    }
+
+    fn open_card() -> Result<Screen, String> {
         let mut last = String::from("no /dev/dri/card*");
         for i in 0..4 {
             let path = format!("/dev/dri/card{i}");

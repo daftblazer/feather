@@ -67,6 +67,19 @@ impl Kms {
     /// switched on (black) before this returns.
     pub fn open() -> Result<Kms, String> {
         let mut last = String::from("no /dev/dri/card*");
+        // feather-init switches the panel on early and passes it down: then this is a plain flip.
+        if let Some(fd) = std::env::var("FEATHER_DRM_FD").ok().and_then(|v| v.parse::<i32>().ok()) {
+            use std::os::fd::FromRawFd;
+            // SAFETY: the descriptor was inherited for exactly this and nothing else owns it.
+            let f = unsafe {
+                libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC);
+                File::from_raw_fd(fd)
+            };
+            match Self::setup(Card(f)) {
+                Ok(k) => return Ok(k),
+                Err(e) => last = format!("inherited display: {e}"),
+            }
+        }
         for i in 0..4 {
             let path = format!("/dev/dri/card{i}");
             let Ok(f) = OpenOptions::new().read(true).write(true).open(&path) else { continue };

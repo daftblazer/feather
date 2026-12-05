@@ -32,6 +32,7 @@ fn main() {
     if std::process::id() == 1 {
         mount_basics();
     }
+    display::wake();
     // The settings partition mounts while the cartridge is still being detected.
     let system = std::thread::spawn(system::start);
     let boot = uptime();
@@ -87,7 +88,27 @@ fn play(rom: &str, core: &str) -> String {
         if let Ok(f) = log_file {
             cmd.stderr(f);
         }
-        let status = cmd.status();
+        // The panel init already switched on goes to the player as an inherited descriptor (the
+        // same DRM file, so the player is master and its first commit needs no mode-set).
+        let panel = display::take_woken();
+        if let Some(f) = &panel {
+            use std::os::fd::AsRawFd;
+            use std::os::unix::process::CommandExt;
+            let fd = f.as_raw_fd();
+            cmd.env("FEATHER_DRM_FD", fd.to_string());
+            // SAFETY: only fcntl between fork and exec, which is async-signal-safe.
+            unsafe {
+                cmd.pre_exec(move || {
+                    libc::fcntl(fd, libc::F_SETFD, 0);
+                    Ok(())
+                });
+            }
+        }
+        let child = cmd.spawn();
+        // init must not keep the DRM file open: once the player exits, a fresh open (the
+        // message screen) has to be able to become master.
+        drop(panel);
+        let status = child.and_then(|mut c| c.wait());
         // The Command still holds the log file (its stderr); close it before anything unmounts.
         drop(cmd);
         let reason = match status {
