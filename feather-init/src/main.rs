@@ -32,20 +32,25 @@ fn main() {
     if std::process::id() == 1 {
         mount_basics();
     }
-    system::start();
+    // The settings partition mounts while the cartridge is still being detected.
+    let system = std::thread::spawn(system::start);
     let boot = uptime();
     let started = Instant::now();
     log(&format!("feather-init: started {boot:.2}s after kernel start, {:.2}s after power-on", since_power_on()));
     let pads = input::Inputs::open();
     if pads.key_held(KEY_SELECT) {
+        let _ = system.join();
         hardware_test(boot, started, pads);
     }
-    cartridge(boot, pads);
+    cartridge(boot, pads, system);
 }
 
 /// Runs the game on the card; never returns.
-fn cartridge(boot: f64, pads: input::Inputs) -> ! {
-    let (title, lines) = match cart::mount() {
+fn cartridge(boot: f64, pads: input::Inputs, system: std::thread::JoinHandle<()>) -> ! {
+    let mounted = cart::mount();
+    // Settings, the log's place and the power-off path all need /data from here on.
+    let _ = system.join();
+    let (title, lines) = match mounted {
         Err(e) => ("NO CARTRIDGE".to_string(), vec![e, "Put the game card in slot 2 and restart.".into()]),
         Ok(dev) => {
             write_log(boot, "-", &format!("cartridge {dev}"));

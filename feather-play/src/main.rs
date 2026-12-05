@@ -58,6 +58,8 @@ fn main() {
 }
 
 fn run(args: Args) -> Result<(), String> {
+    // Turning the panel on is mostly waiting (its power-up delays), so it overlaps the core load.
+    let display = args.headless.is_none().then(|| std::thread::spawn(kms::Kms::open));
     let mut core = Core::load(&args.core)?;
     let av = core.load_game(&args.rom)?;
     let mut save = core
@@ -65,7 +67,13 @@ fn run(args: Args) -> Result<(), String> {
         .map(|ram| save::SaveFile::open(save::save_path(&args.rom), ram));
     match args.headless {
         Some(frames) => headless(&mut core, frames, args.dump.as_deref()),
-        None => play(&mut core, &av, &mut save),
+        None => {
+            let t_core = since_power_on();
+            let video = display.unwrap().join().map_err(|_| "display thread panicked".to_string())?;
+            let video = video.map_err(|e| format!("no display: {e}"))?;
+            eprintln!("feather-play: core loaded at {t_core:.2}s, display open at {:.2}s (since power-on)", since_power_on());
+            play(&mut core, &av, &mut save, video)
+        }
     }
 }
 
@@ -98,10 +106,7 @@ fn since_power_on() -> f64 {
 /// Seconds between the statistics lines in the log.
 const STATS_SECS: f64 = 10.0;
 
-fn play(core: &mut Core, av: &libretro::AvInfo, save: &mut Option<save::SaveFile>) -> Result<(), String> {
-    let t_open = since_power_on();
-    let mut video = kms::Kms::open().map_err(|e| format!("no display: {e}"))?;
-    eprintln!("feather-play: core loaded at {t_open:.2}s, display open at {:.2}s (since power-on)", since_power_on());
+fn play(core: &mut Core, av: &libretro::AvInfo, save: &mut Option<save::SaveFile>, mut video: kms::Kms) -> Result<(), String> {
     let mut pads = input::Inputs::open();
     let refresh = video.refresh_hz();
     // One retro_run per vblank runs the core at the panel's rate, not its own, so it also makes
