@@ -9,15 +9,16 @@ LIBRETRO_GAMBATTE_SITE = $(call github,libretro,gambatte-libretro,$(LIBRETRO_GAM
 LIBRETRO_GAMBATTE_LICENSE = GPL-2.0
 LIBRETRO_GAMBATTE_LICENSE_FILES = COPYING
 
-# The makefile asks the VCS for a version string (tarballs have none) and links
-# in a network layer the device has no use for.
+# The flags go in through the environment, not the make command line: the makefile appends its
+# include paths to them, which a command-line value would override. It also asks the VCS for a
+# version string (tarballs have none) and links in a network layer the device has no use for.
 define LIBRETRO_GAMBATTE_BUILD_CMDS
-	$(TARGET_MAKE_ENV) $(MAKE) -C $(@D) -f Makefile.libretro platform=unix \
+	$(TARGET_MAKE_ENV) \
 		CC="$(TARGET_CC)" CXX="$(TARGET_CXX)" AR="$(TARGET_AR)" \
-		GIT_VERSION=" unknown" HAVE_NETWORK=0 \
 		CFLAGS="$(TARGET_CFLAGS) -O2 -mcpu=cortex-a55" \
 		CXXFLAGS="$(TARGET_CXXFLAGS) -O2 -mcpu=cortex-a55" \
-		LDFLAGS="$(TARGET_LDFLAGS)"
+		LDFLAGS="$(TARGET_LDFLAGS)" \
+		$(MAKE) -C $(@D) -f Makefile.libretro platform=unix HAVE_NETWORK=0
 endef
 
 define LIBRETRO_GAMBATTE_INSTALL_TARGET_CMDS
