@@ -67,6 +67,7 @@ impl Kms {
     /// switched on (black) before this returns.
     pub fn open() -> Result<Kms, String> {
         let mut last = String::from("no /dev/dri/card*");
+        let mut inherited = String::new();
         // feather-init switches the panel on early and passes it down: then this is a plain flip.
         if let Some(fd) = std::env::var("FEATHER_DRM_FD").ok().and_then(|v| v.parse::<i32>().ok()) {
             use std::os::fd::FromRawFd;
@@ -77,7 +78,7 @@ impl Kms {
             };
             match Self::setup(Card(f)) {
                 Ok(k) => return Ok(k),
-                Err(e) => last = format!("inherited display: {e}"),
+                Err(e) => inherited = format!("inherited display (fd {fd}): {e}; "),
             }
         }
         for i in 0..4 {
@@ -88,7 +89,7 @@ impl Kms {
                 Err(e) => last = format!("{path}: {e}"),
             }
         }
-        Err(last)
+        Err(format!("{inherited}{last}"))
     }
 
     fn setup(card: Card) -> Result<Kms, String> {

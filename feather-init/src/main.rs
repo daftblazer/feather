@@ -244,6 +244,20 @@ fn mount_basics() {
             libc::mount(c(src).as_ptr(), c(dst).as_ptr(), c(fs).as_ptr(), 0, std::ptr::null());
         }
     }
+    // Without a console the kernel starts init with descriptors 0-2 closed, and the next files
+    // opened would take those numbers, where a child's stdin/stdout/stderr later land on them.
+    let null = std::ffi::CString::new("/dev/null").unwrap();
+    for fd in 0..3 {
+        unsafe {
+            if libc::fcntl(fd, libc::F_GETFD) == -1 {
+                let n = libc::open(null.as_ptr(), libc::O_RDWR);
+                if n >= 0 && n != fd {
+                    libc::dup2(n, fd);
+                    libc::close(n);
+                }
+            }
+        }
+    }
 }
 
 /// Kernel log, so messages show up in dmesg and on the console before the panel is ours.
