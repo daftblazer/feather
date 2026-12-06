@@ -1,24 +1,31 @@
 # Feather
 
 Feather is a tiny OS for retro handhelds that boots straight into one game. There's no menu
-and no game list. The system goes on the SD card in slot 1, and the game goes on a second card
-in slot 2, like a cartridge. To play something else, swap the card.
+and no game list: the game goes on an SD card that works like a cartridge. To play something
+else, swap the card.
 
-It currently runs on the **Anbernic RG353VS** and gets from power-on to the game in about
-**1.6 seconds**.
+It runs on two devices:
+
+| | Anbernic RG353VS | Anbernic RG DS |
+|---|---|---|
+| Chip | Rockchip RK3566, 1 GB | Rockchip RK3568 |
+| Where Feather lives | SD card in slot 1 | internal eMMC (replaces Android) |
+| Cartridge | SD card in slot 2 | SD card in the slot |
+| Games | Game Boy, Game Boy Color, Game Boy Advance | the same, plus Nintendo DS on both screens with touch |
+| Power-on to the game | about **1.6 s** | about **1.1 s** (GB/GBA), **1.2 s** (DS) |
 
 | | |
 |---|---|
-| Device | Anbernic RG353VS (Rockchip RK3566, 1 GB) |
-| Games | Game Boy, Game Boy Color (Gambatte), Game Boy Advance (mGBA) |
+| Emulators | Gambatte (GB/GBC), mGBA (GBA), DSperate's core (DS) |
 | Base | Buildroot, mainline Linux 7.3, U-Boot 2026.10, TF-A |
-| Feather's own parts | `feather-init` (PID 1) and `feather-play` (libretro frontend), both in Rust |
+| Feather's own parts | `feather-init` (PID 1) and `feather-play` (libretro frontend) in Rust, `feather-ds` (DS player) in C++ |
 
 ## Boot time
 
 Measured on the device with the SoC's timers, from reset to the first frame sent to the screen.
+The steps below were measured on the RG353VS; the RG DS uses the same approach.
 
-| Version | Power-on to first frame |
+| Version (RG353VS) | Power-on to first frame |
 |---|---|
 | Generic arm64 kernel, full U-Boot | 11.5 s |
 | Custom minimal kernel | 3.5 s |
@@ -32,7 +39,8 @@ straight from a FIT image ("falcon" boot). The device-tree fixups U-Boot would n
 boot are baked in at build time.
 
 **A small kernel.** The kernel config starts from `allnoconfig` and only adds the drivers
-this device actually uses. There's no networking, USB, HDMI, Wi-Fi, GPU or module support.
+each device actually uses. There's no networking, HDMI, Wi-Fi, GPU or module support (the RG DS
+kernel has USB, only for a live log over the cable while developing).
 The image is 6.2 MB, and it's LZ4-compressed in the FIT, so SPL only reads about 3 MB.
 
 **A compressed rootfs.** The whole system is a 6.3 MB read-only EROFS image (LZ4).
@@ -43,13 +51,14 @@ more than it saves on the few MB Feather reads, so both slots run in plain high-
 **The game is the first program.** `feather-init` mounts the cartridge and starts the
 emulator. There's no systemd, shell or login.
 
-**Starting things in parallel.** The panel takes about 0.4 s to power up, so init turns it on
-in the background right away and passes the open display to the emulator. The settings
-partition gets mounted while the cartridge card is still being detected.
+**Starting things in parallel.** A panel takes about 0.4-0.55 s to power up, so init turns it on
+right away (a non-blocking mode-set, so the RG DS's two panels power up side by side) and passes
+the open display to the emulator. The settings partition gets mounted while the cartridge card is
+still being detected, and the sound starts after the first frame, not before it.
 
 ## Download
 
-Grab `feather-<version>-rg353vs.img.xz` from the
+RG353VS: grab `feather-<version>-rg353vs.img.xz` from the
 [Releases](https://github.com/daftblazer/feather/releases) page and write it to a microSD card
 with [balenaEtcher](https://etcher.balena.io/) or Raspberry Pi Imager (both take the `.xz`
 file as is), or from a terminal:
@@ -58,14 +67,16 @@ file as is), or from a terminal:
 xzcat feather-0.1-alpha-rg353vs.img.xz | sudo dd of=/dev/sdX bs=4M conv=fsync status=progress
 ```
 
-Put the card in slot 1, a cartridge card in slot 2, and power on.
+Put the card in slot 1, a cartridge card in slot 2, and power on. There's no download for the
+RG DS yet: build it and write it as described under [Anbernic RG DS](#anbernic-rg-ds).
 
 ## Using it
 
 **Making a cartridge:** format an SD card as FAT32 or exFAT and put exactly one `.gb`, `.gbc`
-or `.gba` file (on the RG DS also `.nds`) in the top folder; games in subfolders are ignored. Saves are written next to it as `<game>.sav`; a RetroArch `<game>.srm` is used instead
-when the card has no `.sav`, so the card keeps working in both. If the card
-is empty or has more than one game, Feather tells you on screen.
+or `.gba` file (on the RG DS also `.nds`) in the top folder; games in subfolders are ignored.
+Saves are written next to it as `<game>.sav`; for GB/GBA a RetroArch `<game>.srm` is used instead
+when the card has no `.sav`, so the card keeps working in both. If the card is empty or has more
+than one game, Feather tells you on screen.
 
 | Button | What it does |
 |---|---|
@@ -74,19 +85,27 @@ is empty or has more than one game, Feather tells you on screen.
 | F + volume up / down | Brightness |
 | Hold Select at power-on | Hardware test screen (buttons, sticks, sound) |
 
-Volume and brightness are remembered between boots. On the RG DS, closing the lid saves and
-turns the device off.
+Volume and brightness are remembered between boots. On the RG DS, closing the lid does the same
+as the power button.
 
 **DS games (RG DS):** both screens, touch on the bottom one, through DSperate's emulator core with
-Feather's own player (no menus or on-screen messages).
+Feather's own player: no menus or on-screen messages, the game is the first thing you see. Game
+Boy and GBA games use the top screen; the bottom one stays off.
 
-**BIOS files:** plug the system card into a PC and it shows up as a drive called `FEATHER`.
-Put your BIOS dumps in its `bios` folder (`gb_bios.bin`, `gbc_bios.bin`, `gba_bios.bin`; for DS
-`bios7.bin`, `bios9.bin`, `firmware.bin`). They
-are optional for these systems: without them games just skip the boot animation. Feather
-doesn't include any games or BIOS files. The same drive also has `feather-log.txt`, the log
-from the last boot. To get the log on the cartridge instead (handy while testing), put an empty
-`feather-log.txt` on the cartridge card: Feather overwrites it at every power-off.
+**BIOS files:** optional for every system here: without them GB/GBA games skip the boot
+animation, and DS games start through DSperate's built-in BIOS replacement. Feather doesn't
+include any games or BIOS files.
+
+- RG353VS: plug the system card into a PC and it shows up as a drive called `FEATHER`. Put your
+  dumps in its `bios` folder (`gb_bios.bin`, `gbc_bios.bin`, `gba_bios.bin`).
+- RG DS: the system is on the internal eMMC, which a PC doesn't see, so BIOS files go in at build
+  time (`FEATHER_BIOS_DIR`, below; for DS `bios7.bin`, `bios9.bin`, `firmware.bin`, or the
+  `biosnds7.bin`, `biosnds9.bin`, `dsfirmware.bin` names other emulators use).
+
+**Logs:** the `FEATHER` drive has `feather-log.txt`, the log from the last boot. To get the log on
+the cartridge instead (handy while testing, and the only way on the RG DS), put an empty
+`feather-log.txt` on the cartridge card: Feather overwrites it at every power-off. On the RG DS
+the log also streams live over the USB-C cable (see [Anbernic RG DS](#anbernic-rg-ds)).
 
 ## Building
 
@@ -95,13 +114,12 @@ git submodule update --init
 make
 ```
 
-The image ends up at `build/rg353vs/images/sdcard.img`. You'll need the usual Buildroot host
+This builds the RG353VS image, `build/rg353vs/images/sdcard.img`. You'll need the usual Buildroot host
 tools (make, gcc, wget, bc, cpio, rsync, perl, python3, unzip, file). The first build
 compiles a whole toolchain, so it takes a while.
 
 To put BIOS files on the `FEATHER` partition at build time, point `FEATHER_BIOS_DIR` at a
-folder with your own `gb_bios.bin`, `gbc_bios.bin` and/or `gba_bios.bin` dumps (leave it unset
-for an image you share):
+folder with your own dumps (leave it unset for an image you share):
 
 ```sh
 FEATHER_BIOS_DIR=/path/to/bios make
@@ -116,32 +134,50 @@ The kernel config lives in `external/board/rg353vs/linux.config`. After changing
 make BOARD=rg-ds
 ```
 
-Feather replaces Android on the RG DS's internal eMMC and runs the game on the top screen,
-from power-on to the first frame in about **1.1 seconds**. There is no installer yet: writing it
-takes `rkdeveloptool` and a PC.
+The RG DS build uses a newer toolchain (GCC 15, Bootlin's bleeding-edge one) because DSperate's
+core is built with its profile-guided optimisation data, which needs that compiler. The build
+checks the profile matches and stops if it doesn't.
+
+Feather replaces Android on the RG DS's internal eMMC. There is no installer yet: writing it takes
+`rkdeveloptool` and a PC. Back up the eMMC first (`rkdeveloptool rl`) if you might want Android
+back.
 
 This builds into `build/rg-ds/images/`:
 
-- `emmc.img`: the system for the internal eMMC. It replaces Android, and there is no SD-card
-  install: write it from maskrom (USB) mode with `rkdeveloptool`, whole disk from sector 0.
-  Holding the front button with the Anbernic logo at power-on makes SPL boot the card in the SD
-  slot instead, if that holds a U-Boot FIT at 8 MiB (a ROCKNIX card); otherwise SPL goes straight
-  to the eMMC (the slot holds the cartridge, so trying it at every boot would cost time).
-- `devcard.img`: an SD card for bring-up while Android is still on the eMMC. Anbernic's loader
-  loads U-Boot from it, which starts Feather with a device tree that hides the eMMC. Does not
-  boot yet: Anbernic's loader with this U-Boot hangs before Linux (black screens).
+- `emmc.img`: the whole system for the internal eMMC, written from maskrom (USB) mode, whole disk
+  from sector 0. Later updates only need `falcon.itb` (kernel and device tree, at sector 16384)
+  and `rootfs.erofs` (the system, at sector 65536); settings and logs are kept.
 - `usb-loader.bin`: `rkdeveloptool db usb-loader.bin` runs Feather's SPL from RAM over USB without
   touching the eMMC (its payload is U-Boot proper, not the falcon kernel FIT).
+- `devcard.img`: an SD card for bring-up while Android is still on the eMMC. Does not boot yet:
+  Anbernic's loader with this U-Boot hangs before Linux.
+
+**Maskrom mode:** with a USB cable in the charging port, hold VOLUME DOWN while the device powers
+on. This works whatever is on the eMMC, so a bad system can always be replaced. To write:
+
+```sh
+rkdeveloptool db LOADER.bin            # Rockchip's RK3568 USB loader (rkbin's boot_merger)
+rkdeveloptool wl 0 emmc.img            # first time; later: wl 16384 falcon.itb, wl 65536 rootfs.erofs
+rkdeveloptool rd                       # reboot into Feather
+```
+
+**Booting an SD card instead:** holding the front button with the Anbernic logo at power-on makes
+SPL boot the card in the SD slot, if that holds a U-Boot FIT at 8 MiB (a ROCKNIX card); otherwise
+SPL goes straight to the eMMC (the slot holds the cartridge, so trying it at every boot would cost
+time).
+
+**Live log over USB:** with the cable in, the RG DS shows up on a PC as a USB serial port carrying
+the whole log (kernel, `feather-init`, the players) as it happens. Install
+`tools/70-feather-devlink.rules` in `/etc/udev/rules.d/` (it makes the port `/dev/feather`,
+readable by the logged-in user) and run `tools/devlog.sh FILE`, which appends each boot's log to
+FILE.
 
 The eMMC already has room for a second system (an empty slot B: kernel space at 20 MiB and
 a 128 MiB partition after the first system) for A/B updates later.
 
-Holding VOLUME DOWN while the device powers on sends it back to USB maskrom mode, so a bad
-system on the eMMC can always be replaced. The game runs on the top screen; the bottom one stays off.
-
 ## Flashing
 
-Write the image to the card for slot 1. Double-check the device name, because `dd` will
+RG353VS: write the image to the card for slot 1 (the RG DS is written over USB, above). Double-check the device name, because `dd` will
 overwrite whatever you point it at.
 
 ```sh
@@ -165,16 +201,18 @@ settings and BIOS files.
 
 ## Known limits
 
-- The device tree is set up for RG353VS units with the Sitronix ST7703 panel and 1 GB of RAM.
+- The RG353VS device tree is set up for units with the Sitronix ST7703 panel and 1 GB of RAM.
   If yours has the NewVision NV3051D panel, remove the `&panel` override in
   `external/board/rg353vs/rk3566-feather-rg353vs.dts`.
 - No suspend, battery warning, rumble or headphone switching yet.
-- GBA support is built in but hasn't been tested on the device yet.
+- The RG DS has no installer and no download yet: it's written with `rkdeveloptool`.
+- DS games start on a plain white screen for a moment, as on a real DS while a game sets up.
 
 ## Planned
 
 - Power off and pick up right where you left off (save states on power-off).
 - More emulators, starting with PlayStation.
+- One player for every system (today GB/GBA and DS have separate ones).
 - GPU support (for PS1 and shaders). Game Boy games will keep booting just as fast.
 - Suspend and resume, battery warnings, rumble and headphone switching.
 
@@ -189,4 +227,4 @@ TF-A, Gambatte (GPL-2.0), mGBA (MPL-2.0) and DSperate (GPL-3.0) keep their own l
 
 Buildroot, everyone working on mainline Rockchip support in Linux and U-Boot, Chris Morgan
 for the RG353 U-Boot fixes, the ROCKNIX project (two of the U-Boot patches come from there),
-and the Gambatte and mGBA developers.
+the Gambatte and mGBA developers, and beebono for DSperate.
