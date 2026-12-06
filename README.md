@@ -204,7 +204,7 @@ settings and BIOS files.
 - The RG353VS device tree is set up for units with the Sitronix ST7703 panel and 1 GB of RAM.
   If yours has the NewVision NV3051D panel, remove the `&panel` override in
   `external/board/rg353vs/rk3566-feather-rg353vs.dts`.
-- No suspend, battery warning, rumble or headphone switching yet.
+- No battery warning, rumble or headphone switching yet.
 - The RG DS has no installer and no download yet: it's written with `rkdeveloptool`.
 - DS games start on a plain white screen for a moment, as on a real DS while a game sets up.
 
@@ -215,7 +215,7 @@ settings and BIOS files.
 - More emulators, starting with PlayStation.
 - One player for every system (today GB/GBA and DS have separate ones).
 - GPU support (for PS1 and shaders). Game Boy games will keep booting just as fast.
-- Suspend and resume, battery warnings, rumble and headphone switching.
+- Battery warnings, rumble and headphone switching.
 
 ## License
 
