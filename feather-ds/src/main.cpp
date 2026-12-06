@@ -213,11 +213,20 @@ int main(int argc, char** argv) {
       close(fd);
     }
   }
-  if (!nds->load_rom(args.rom)) {
+  // load_rom's two halves, timed apart: the file mapped, then the cart built on it. load_rom
+  // itself (zips, the read-into-memory fallback) only when mapping fails.
+  bool rom_ok;
+  {
+    std::string map_err;
+    std::unique_ptr<ds::cart::RomSource> src = ds::cart::RomSource::map_file(args.rom, map_err);
+    step("rom map");
+    rom_ok = src ? nds->load_rom_source(std::move(src)) : nds->load_rom(args.rom);
+  }
+  if (!rom_ok) {
     if (io_ready.valid()) io_ready.wait();
     return fail("cannot read " + args.rom + (nds->rom_error.empty() ? "" : ": " + nds->rom_error));
   }
-  step("rom");
+  step("rom cart");
   nds->gpu3d.renderer().set_aa(false);
   nds->setup_direct_boot();
   step("boot");
