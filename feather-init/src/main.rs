@@ -115,6 +115,11 @@ fn play(rom: &str, core: &str) -> String {
         }
         // The panel init already switched on goes to the player as an inherited descriptor (the
         // same DRM file, so the player is master and its first commit needs no mode-set).
+        // The backlights wake() darkened: the player lights them with its first frame.
+        let dark = display::dark_backlights();
+        log(&format!("feather-init: backlights dark until the first frame: {}", if dark.is_empty() { "none" } else { &dark }));
+        append_log(&format!("feather-init: backlights dark until the first frame: {dark}\n"));
+        cmd.env("FEATHER_BACKLIGHTS", dark);
         let panel = display::take_woken();
         if let Some(f) = panel.as_ref() {
             use std::os::fd::AsRawFd;

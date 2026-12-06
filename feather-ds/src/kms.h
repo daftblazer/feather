@@ -47,6 +47,7 @@ class Panel {
   int cur_ = -1, pending_ = -1, queued_ = -1, shown_ = -1;
   bool dead_ = false;
   FlipReport* report_ = nullptr;
+  bool shown_game_ = false;  // a frame after the black set-up buffer has reached the screen
 };
 
 class Kms {
@@ -73,7 +74,11 @@ class Kms {
   std::string make_buffers(Panel& p);
   void drop(Panel& p);
 
+  // Both backlights go on together once both panels show a game frame (Panel::retire).
+  void panel_shown();
+
   int fd_ = -1;
+  bool lit_ = false;
   Panel panels_[2];
   double refresh_hz_ = 60.0;
 };

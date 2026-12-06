@@ -19,6 +19,7 @@ enable_testing()
 add_library(feather_ds_lib STATIC
   src/audio.cpp
   src/audio_ring.cpp
+  src/backlight.cpp
   src/input.cpp
   src/kms.cpp
   src/panel_pick.cpp

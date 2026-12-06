@@ -28,17 +28,66 @@ pub struct Screen {
 /// The display wake() opened; handed out at once, while its own thread may still be switching
 /// the panel on (DRM serialises that with whatever the new owner does next).
 static WOKEN: std::sync::Mutex<Option<File>> = std::sync::Mutex::new(None);
+/// The panel power-up wake() started, and the backlights it switched off again.
+static WAKING: std::sync::Mutex<Option<std::thread::JoinHandle<Vec<String>>>> = std::sync::Mutex::new(None);
+static DARK: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+const BACKLIGHTS: &str = "/sys/class/backlight";
 
 /// Opens the display and switches the panel on (black) in the background: its power-up delays
-/// then overlap the rest of the boot instead of the player's first mode-set.
+/// then overlap the rest of the boot instead of the player's first mode-set. Its backlight, which
+/// powering the panel up switches on, goes off again: the screen lights with the first game frame
+/// (the player switches it on), and on the RG DS both screens light together for a DS game.
 pub fn wake() {
     let Ok(f) = OpenOptions::new().read(true).write(true).open("/dev/dri/card0") else { return };
     let Ok(dup) = f.try_clone() else { return };
     *WOKEN.lock().unwrap() = Some(f);
     // The same DRM file through a second descriptor, closed once the panel is on.
-    std::thread::spawn(move || {
+    let t = std::thread::spawn(move || {
         let _ = Screen::setup(Card(dup));
+        let lit: Vec<String> = backlight_names().into_iter().filter(|n| bl_power(n) == Some(0)).collect();
+        for n in &lit {
+            set_bl_power(n, false);
+        }
+        lit
     });
+    *WAKING.lock().unwrap() = Some(t);
+}
+
+/// The backlights wake() switched off, comma-separated (for the player's FEATHER_BACKLIGHTS),
+/// once the panel power-up has finished.
+pub fn dark_backlights() -> String {
+    if let Some(t) = WAKING.lock().unwrap().take() {
+        if let Ok(v) = t.join() {
+            *DARK.lock().unwrap() = v;
+        }
+    }
+    DARK.lock().unwrap().join(",")
+}
+
+/// Lights what wake() darkened (for feather-init's own screens).
+pub fn light_dark() {
+    for n in dark_backlights().split(',').filter(|n| !n.is_empty()) {
+        set_bl_power(n, true);
+    }
+}
+
+fn backlight_names() -> Vec<String> {
+    std::fs::read_dir(BACKLIGHTS)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect()
+}
+
+fn bl_power(name: &str) -> Option<u32> {
+    std::fs::read_to_string(format!("{BACKLIGHTS}/{name}/bl_power")).ok()?.trim().parse().ok()
+}
+
+/// FB_BLANK_UNBLANK (0) or FB_BLANK_POWERDOWN (4); the brightness level is untouched.
+fn set_bl_power(name: &str, on: bool) {
+    let _ = std::fs::write(format!("{BACKLIGHTS}/{name}/bl_power"), if on { "0" } else { "4" });
 }
 
 /// The display wake() opened (DRM master), without waiting for the panel; None if taken.
@@ -50,6 +99,12 @@ impl Screen {
     /// The display wake() switched on if still unused, else the first DRM card with a
     /// connected output (the GPU node has none).
     pub fn open() -> Result<Screen, String> {
+        let s = Self::open_dark();
+        light_dark();
+        s
+    }
+
+    fn open_dark() -> Result<Screen, String> {
         if let Some(f) = take_woken() {
             if let Ok(s) = Self::setup(Card(f)) {
                 return Ok(s);

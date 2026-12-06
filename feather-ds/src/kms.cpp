@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "kms.h"
 
+#include "backlight.h"
+
 #include "frontend/sdl/drm_uapi.h"  // DSperate's DRM UAPI structs: no libdrm or kernel headers needed
 #include "panel_pick.h"
 #include "panel_scale.h"
@@ -141,6 +143,9 @@ std::string Kms::setup(int fd) {
     p.bufs_[0].state = Panel::State::Shown;
     p.shown_ = 0;
   }
+  // Powering a panel up switches its backlight on (the top one since feather-init woke it): dark
+  // until both show the game, so the two screens light up together.
+  backlight::set_all(false);
   std::fprintf(stderr, "feather-ds: top panel connector %u crtc %u, bottom connector %u crtc %u, %ux%u at %.2f Hz\n", panels_[0].conn_,
                panels_[0].crtc_, panels_[1].conn_, panels_[1].crtc_, kPanelW, kPanelH, refresh_hz_);
   return {};
@@ -286,11 +291,22 @@ void Panel::retire() {
   shown_ = pending_;
   bufs_[shown_].state = State::Shown;
   pending_ = -1;
+  if (!shown_game_) {
+    shown_game_ = true;
+    kms_->panel_shown();
+  }
   if (queued_ >= 0) {
     const int q = queued_;
     queued_ = -1;
     if (!flip(q)) dead_ = true;
   }
+}
+
+void Kms::panel_shown() {
+  if (lit_ || !panels_[0].shown_game_ || !panels_[1].shown_game_) return;
+  lit_ = true;
+  backlight::set_all(true);
+  std::fprintf(stderr, "feather-ds: both screens lit at %.3fs since power-on\n", since_power_on());
 }
 
 }  // namespace feather

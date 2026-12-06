@@ -220,6 +220,10 @@ fn play(core: &mut Core, av: &libretro::AvInfo, save: &mut Option<save::SaveFile
         if n == 1 {
             let up = std::fs::read_to_string("/proc/uptime").ok().and_then(|u| u.split(' ').next()?.parse::<f64>().ok());
             eprintln!("feather-play: first frame {:.2}s after kernel start, {:.2}s after power-on", up.unwrap_or(0.0), since_power_on());
+            // feather-init keeps the screen dark until there is a game frame to show.
+            for name in std::env::var("FEATHER_BACKLIGHTS").unwrap_or_default().split(',').filter(|n| !n.is_empty()) {
+                let _ = std::fs::write(format!("/sys/class/backlight/{name}/bl_power"), "0");
+            }
         }
         if n % SAVE_CHECK_FRAMES == 0 {
             sync_save(core, save);
