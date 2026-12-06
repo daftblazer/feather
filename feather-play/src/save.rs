@@ -8,6 +8,8 @@ pub struct SaveFile {
     path: PathBuf,
     /// What is on disk now (or what the game started with, if there is no file).
     last: Vec<u8>,
+    /// The game's save memory right after loading, at the size the core reported then.
+    loaded: Vec<u8>,
 }
 
 /// `game.gba` -> `game.sav` in the same folder.
@@ -16,20 +18,27 @@ pub fn save_path(rom: &Path) -> PathBuf {
 }
 
 impl SaveFile {
-    /// Loads the save into `ram` when it exists and the size matches.
+    /// Loads the save into `ram` when it exists and fits. A smaller save goes at the start: mGBA
+    /// reports its largest save size (128 KiB flash) until the game first touches its save chip,
+    /// and then the real one (8 KiB for EEPROM games), so an 8 KiB save must load into 128 KiB.
+    /// A save larger than `ram` is left alone (and is not overwritten unless the game saves).
     pub fn open(path: PathBuf, ram: &mut [u8]) -> SaveFile {
         match fs::read(&path) {
-            Ok(data) if data.len() == ram.len() => ram.copy_from_slice(&data),
-            Ok(data) => eprintln!("save {} ignored: {} bytes, the game wants {}", path.display(), data.len(), ram.len()),
+            Ok(data) if data.len() <= ram.len() => {
+                ram[..data.len()].copy_from_slice(&data);
+                // A save that only changes size (to the real one) is not rewritten.
+                return SaveFile { path, last: data, loaded: ram.to_vec() };
+            }
+            Ok(data) => eprintln!("save {} not loaded: {} bytes, the game has {}", path.display(), data.len(), ram.len()),
             Err(_) => {}
         }
-        SaveFile { path, last: ram.to_vec() }
+        SaveFile { path, last: ram.to_vec(), loaded: ram.to_vec() }
     }
 
     /// Writes `ram` when it differs from the last copy: temp file, fsync, rename, fsync of the
     /// folder, so a power cut leaves either the old or the new save. Returns whether it wrote.
     pub fn sync(&mut self, ram: &[u8]) -> std::io::Result<bool> {
-        if ram == self.last.as_slice() {
+        if ram == self.last.as_slice() || ram == self.loaded.as_slice() {
             return Ok(false);
         }
         let tmp = self.path.with_extension("sav.tmp");
@@ -80,13 +89,35 @@ mod tests {
     }
 
     #[test]
-    fn wrong_size_is_ignored() {
+    fn larger_save_is_not_loaded() {
         let dir = scratch("size");
         let path = dir.join("g.sav");
-        fs::write(&path, [1u8; 4]).unwrap();
+        fs::write(&path, [1u8; 16]).unwrap();
         let mut ram = vec![0u8; 8];
-        SaveFile::open(path, &mut ram);
+        let mut s = SaveFile::open(path.clone(), &mut ram);
         assert_eq!(ram, vec![0u8; 8]);
+        assert!(!s.sync(&ram).unwrap(), "unchanged RAM leaves the file alone");
+        assert_eq!(fs::read(&path).unwrap(), vec![1u8; 16]);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn small_save_loads_into_a_bigger_buffer_and_keeps_its_size() {
+        // mGBA: 128 KiB until the game detects its EEPROM, then 8 KiB.
+        let dir = scratch("eeprom");
+        let path = dir.join("g.sav");
+        fs::write(&path, [7u8; 4]).unwrap();
+        let mut big = vec![0xffu8; 16];
+        let mut s = SaveFile::open(path.clone(), &mut big);
+        assert_eq!(&big[..4], &[7u8; 4]);
+        assert_eq!(&big[4..], &[0xffu8; 12]);
+        assert!(!s.sync(&big).unwrap(), "untouched big buffer: no 16-byte file");
+        assert!(!s.sync(&big[..4]).unwrap(), "same save at the real size: no rewrite");
+        assert_eq!(fs::read(&path).unwrap(), vec![7u8; 4]);
+        let mut changed = [7u8; 4];
+        changed[0] = 1;
+        assert!(s.sync(&changed).unwrap());
+        assert_eq!(fs::read(&path).unwrap(), changed.to_vec());
         fs::remove_dir_all(dir).unwrap();
     }
 }

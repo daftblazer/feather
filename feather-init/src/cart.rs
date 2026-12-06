@@ -117,35 +117,35 @@ fn try_mount(dev: &str, fs: &str) -> bool {
 
 /// Finds the card in the other slot (it can take a moment to show up after boot) and mounts it
 /// read-write at /cart: first partition, then the whole disk; vfat, exfat, ext4 in that order.
-/// Returns the device that was mounted.
+/// The disk can appear before its partitions have been read, so a failed try is repeated until
+/// the deadline rather than taken as an unreadable card. Returns the device that was mounted.
 pub fn mount() -> Result<String, String> {
     let root = root_disk();
-    let mut disks = Vec::new();
+    let mut tried = Vec::new();
+    let mut seen = false;
     // Up to 5 s, checked often: the game starts the moment the card is there.
     for _ in 0..500 {
-        disks = cartridge_disks(&block_names(), &root);
-        if !disks.is_empty() {
-            break;
+        let disks = cartridge_disks(&block_names(), &root);
+        seen |= !disks.is_empty();
+        tried.clear();
+        for disk in &disks {
+            let sep = if disk.ends_with(|c: char| c.is_ascii_digit()) { "p" } else { "" };
+            for dev in [format!("/dev/{disk}{sep}1"), format!("/dev/{disk}")] {
+                if !std::path::Path::new(&dev).exists() {
+                    continue;
+                }
+                for fs in FILESYSTEMS {
+                    if try_mount(&dev, fs) {
+                        return Ok(dev);
+                    }
+                }
+                tried.push(dev);
+            }
         }
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
-    if disks.is_empty() {
+    if !seen {
         return Err("no card".into());
-    }
-    let mut tried = Vec::new();
-    for disk in &disks {
-        let sep = if disk.ends_with(|c: char| c.is_ascii_digit()) { "p" } else { "" };
-        for dev in [format!("/dev/{disk}{sep}1"), format!("/dev/{disk}")] {
-            if !std::path::Path::new(&dev).exists() {
-                continue;
-            }
-            for fs in FILESYSTEMS {
-                if try_mount(&dev, fs) {
-                    return Ok(dev);
-                }
-            }
-            tried.push(dev);
-        }
     }
     Err(format!("cannot read the card ({})", tried.join(", ")))
 }

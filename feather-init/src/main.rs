@@ -61,7 +61,10 @@ fn cartridge(boot: f64, pads: input::Inputs, system: std::thread::JoinHandle<()>
     // Settings, the log's place and the power-off path all need /data from here on.
     let _ = system.join();
     let (title, lines) = match mounted {
-        Err(e) => ("NO CARTRIDGE".to_string(), vec![e, "Put the game card in slot 2 and restart.".into()]),
+        Err(e) => {
+            write_log(boot, "-", &format!("no cartridge: {e}"));
+            ("NO CARTRIDGE".to_string(), vec![e, "Put a game card in and restart.".into()])
+        }
         Ok(dev) => {
             write_log(boot, "-", &format!("cartridge {dev}"));
             match cart::pick_rom(cart::top_folder()) {
@@ -287,9 +290,7 @@ fn halt(msg: &str) -> ! {
 /// and the kernel log. feather-play appends its messages to the same file.
 fn write_log(boot: f64, first_frame: &str, what: &str) {
     let mut out = format!("init {boot:.3}s  first frame {first_frame}\n{what}\n\n");
-    for f in ["/proc/asound/cards", "/proc/asound/pcm"] {
-        out += &format!("== {f}\n{}\n", std::fs::read_to_string(f).unwrap_or_default());
-    }
+    out += &format!("== sound cards\n{}\n\n", sound::card_ids().join(" "));
     out += "== u-boot bootstage (ms since power-on; accum = duration)\n";
     out += &bootstage();
     out += "== spl bootstage (ms on SPL's timer; TF-A restarts the counter Linux sees)\n";

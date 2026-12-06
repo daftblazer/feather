@@ -176,13 +176,31 @@ impl Screen {
     }
 }
 
-/// Cuts a line into pieces of at most `cols` characters.
+/// Cuts a line into pieces of at most `cols` characters, at spaces where it can; a word longer
+/// than a whole line is split.
 fn wrap(s: &str, cols: usize) -> Vec<String> {
-    let chars: Vec<char> = s.chars().collect();
-    if chars.is_empty() {
-        return vec![String::new()];
+    let cols = cols.max(1);
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    for word in s.split(' ') {
+        let mut word: Vec<char> = word.chars().collect();
+        while word.len() > cols {
+            if !cur.is_empty() {
+                out.push(std::mem::take(&mut cur));
+            }
+            out.push(word.drain(..cols).collect());
+        }
+        let len = cur.chars().count();
+        if len > 0 && len + 1 + word.len() > cols {
+            out.push(std::mem::take(&mut cur));
+        }
+        if !cur.is_empty() {
+            cur.push(' ');
+        }
+        cur.extend(word);
     }
-    chars.chunks(cols.max(1)).map(|c| c.iter().collect()).collect()
+    out.push(cur);
+    out
 }
 
 struct Canvas<'a> {
@@ -258,5 +276,13 @@ mod tests {
         assert_eq!(pick_output(vec![("only", 0)]), Some("only"));
         assert_eq!(pick_output(vec![("a", 0), ("b", 0)]), Some("a"));
         assert_eq!(pick_output::<&str>(vec![]), None);
+    }
+
+    #[test]
+    fn wrap_breaks_at_spaces() {
+        assert_eq!(wrap("Put a game card in and restart.", 12), ["Put a game", "card in and", "restart."]);
+        assert_eq!(wrap("abcdefghij xy", 4), ["abcd", "efgh", "ij", "xy"]);
+        assert_eq!(wrap("", 5), [""]);
+        assert_eq!(wrap("fits", 4), ["fits"]);
     }
 }

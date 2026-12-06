@@ -26,17 +26,29 @@ pub struct Card {
 
 const KNOWN_CARDS: [Card; 2] = [Card { id: "rk817int", mux_item: "SPK" }, Card { id: "rk817ext", mux_item: "HP" }];
 
-/// The known card listed in /proc/asound/cards (` 0 [rk817ext      ]: simple-card - rk817_ext`);
-/// the RG353VS one when none is.
-pub fn pick_card(proc_cards: &str) -> Card {
-    KNOWN_CARDS
-        .into_iter()
-        .find(|c| proc_cards.lines().any(|l| l.contains(&format!("[{}", c.id))))
-        .unwrap_or(KNOWN_CARDS[0])
+/// The ids of the sound cards the kernel registered (/sys/class/sound/cardN/id, e.g. `rk817ext`;
+/// sysfs, because the kernel is built without ALSA's /proc files).
+pub fn card_ids() -> Vec<String> {
+    let mut ids: Vec<String> = std::fs::read_dir("/sys/class/sound")
+        .map(|d| {
+            d.flatten()
+                .filter(|e| e.file_name().to_string_lossy().starts_with("card"))
+                .filter_map(|e| std::fs::read_to_string(e.path().join("id")).ok())
+                .map(|s| s.trim().to_string())
+                .collect()
+        })
+        .unwrap_or_default();
+    ids.sort();
+    ids
+}
+
+/// The known card among `ids`; the RG353VS one when none is.
+pub fn pick_card(ids: &[String]) -> Card {
+    KNOWN_CARDS.into_iter().find(|c| ids.iter().any(|i| i == c.id)).unwrap_or(KNOWN_CARDS[0])
 }
 
 fn detect_card() -> Card {
-    pick_card(&std::fs::read_to_string("/proc/asound/cards").unwrap_or_default())
+    pick_card(&card_ids())
 }
 /// The codec's rate; the core's audio is resampled to it in `Audio::push`.
 const OUT_RATE: u32 = 48_000;
@@ -311,10 +323,9 @@ mod tests {
 
     #[test]
     fn picks_the_card_by_id() {
-        let ext = " 0 [rk817ext      ]: simple-card - rk817_ext\n";
-        assert_eq!(pick_card(ext).mux_item, "HP");
-        assert_eq!(pick_card(" 0 [rk817int      ]: simple-card - rk817_int\n").mux_item, "SPK");
-        assert_eq!(pick_card("").id, "rk817int");
+        assert_eq!(pick_card(&["rk817ext".to_string()]).mux_item, "HP");
+        assert_eq!(pick_card(&["rk817int".to_string()]).mux_item, "SPK");
+        assert_eq!(pick_card(&[]).id, "rk817int");
     }
 
     #[test]
