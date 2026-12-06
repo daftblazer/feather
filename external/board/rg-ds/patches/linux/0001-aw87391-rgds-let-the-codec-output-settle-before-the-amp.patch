@@ -1,0 +1,16 @@
+--- a/sound/soc/codecs/aw87390.c
++++ b/sound/soc/codecs/aw87390.c
+@@ -322,6 +322,13 @@
+ 	}
+ 		break;
+ 	case SND_SOC_DAPM_POST_PMU:
++		/*
++		 * DAPM powers the rk817 headphone stage that feeds the amp in the
++		 * same sequence, just before this; enabling the amp while that
++		 * output still settles amplifies the step into a loud pop. Let it
++		 * settle first (amp supply on, amp itself still off).
++		 */
++		msleep(60);
+ 		regmap_write(aw_dev->regmap, AW87391_SYSCTRL_REG,
+ 			     AW87391_REG_VER_SEL_LOW | AW87391_REG_EN_ADAP |
+ 			     AW87391_REG_EN_2X | AW87391_EN_SPK |
