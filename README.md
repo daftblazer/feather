@@ -63,7 +63,8 @@ Put the card in slot 1, a cartridge card in slot 2, and power on.
 ## Using it
 
 **Making a cartridge:** format an SD card as FAT32 or exFAT and put exactly one `.gb`, `.gbc`
-or `.gba` file in the top folder. Saves are written next to it as `<game>.sav`. If the card
+or `.gba` file in the top folder. Saves are written next to it as `<game>.sav`; a RetroArch `<game>.srm` is used instead
+when the card has no `.sav`, so the card keeps working in both. If the card
 is empty or has more than one game, Feather tells you on screen.
 
 | Button | What it does |
@@ -79,7 +80,8 @@ Volume and brightness are remembered between boots.
 Put your BIOS dumps in its `bios` folder (`gb_bios.bin`, `gbc_bios.bin`, `gba_bios.bin`). They
 are optional for these systems: without them games just skip the boot animation. Feather
 doesn't include any games or BIOS files. The same drive also has `feather-log.txt`, the log
-from the last boot.
+from the last boot. To get the log on the cartridge instead (handy while testing), put an empty
+`feather-log.txt` on the cartridge card: Feather overwrites it at every power-off.
 
 ## Building
 
@@ -103,11 +105,15 @@ FEATHER_BIOS_DIR=/path/to/bios make
 The kernel config lives in `external/board/rg353vs/linux.config`. After changing it, run
 `tools/kernel-config.sh rg353vs KERNEL_SOURCE_DIR` to regenerate `linux.defconfig`.
 
-### Anbernic RG DS (work in progress)
+### Anbernic RG DS
 
 ```sh
 make BOARD=rg-ds
 ```
+
+Feather replaces Android on the RG DS's internal eMMC and runs the game on the top screen,
+from power-on to the first frame in about **1.1 seconds**. There is no installer yet: writing it
+takes `rkdeveloptool` and a PC.
 
 This builds into `build/rg-ds/images/`:
 
