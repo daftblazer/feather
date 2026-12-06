@@ -122,6 +122,9 @@ This builds into `build/rg-ds/images/`:
 - `usb-loader.bin`: `rkdeveloptool db usb-loader.bin` runs Feather's SPL from RAM over USB without
   touching the eMMC (its payload is U-Boot proper, not the falcon kernel FIT).
 
+The eMMC already has room for a second system (an empty slot B: kernel space at 20 MiB and
+a 128 MiB partition after the first system) for A/B updates later.
+
 Holding VOLUME DOWN while the device powers on sends it back to USB maskrom mode, so a bad
 system on the eMMC can always be replaced. The game runs on the top screen; the bottom one stays off.
 
