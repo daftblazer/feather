@@ -37,8 +37,8 @@ is worth it. Battery warnings (coming soon) will be an LED only; nothing will co
 The power button saves the game's own save and turns the device off, and the next boot starts
 the game normally: you save the way the game intends. There's nothing to remember to do first.
 
-On the RG DS, closing the lid will save exactly where you are and turn off, so the next boot
-picks up mid-dungeon. There's no sleep mode, so nothing drains the battery while the device is
+When you want to stop mid-dungeon, holding F while pressing power (or, on the RG DS, closing the
+lid) will save exactly where you are and turn off, so the next boot picks up right there. There's no sleep mode, so nothing drains the battery while the device is
 closed. The resume point is stored on the cartridge card, so swapping cards is fine: each card
 remembers its own place.
 

@@ -210,8 +210,8 @@ settings and BIOS files.
 
 ## Planned
 
-- RG DS: closing the lid saves exactly where you are and the next boot picks up there (a resume
-  point stored on the cartridge card).
+- F + power (or closing the RG DS lid) saves exactly where you are and the next boot picks up
+  there (a resume point stored on the cartridge card). Power alone stays a normal power-off.
 - More emulators, starting with PlayStation.
 - One player for every system (today GB/GBA and DS have separate ones).
 - GPU support (for PS1 and shaders). Game Boy games will keep booting just as fast.
