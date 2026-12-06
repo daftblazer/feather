@@ -1,5 +1,5 @@
 #!/bin/sh
-# Reads Feather's live log from the USB cable (see tools/99-feather-devlink.rules) into FILE, one boot
+# Reads Feather's live log from the USB cable (see tools/70-feather-devlink.rules) into FILE, one boot
 # after another, until stopped. Usage: tools/devlog.sh FILE
 set -u
 OUT=${1:?log file}
