@@ -3,8 +3,8 @@
 
 use std::ffi::CString;
 
-/// Not a libretro core: DS games run in DSperate, its own program.
-pub const DS_EMULATOR: &str = "dsperate";
+/// Not a libretro core: DS games run in feather-ds, its own program (over DSperate's core).
+pub const DS_EMULATOR: &str = "feather-ds";
 
 /// The core that plays a ROM, by extension (case-insensitive).
 pub fn core_for(name: &str) -> Option<&'static str> {

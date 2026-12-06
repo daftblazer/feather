@@ -64,7 +64,7 @@ fn set_mux(se: &alsa::mixer::Selem, name: &str, card: &Card) {
 }
 
 /// Unmutes the playback controls and routes the DAC to the speaker, for a player that does not
-/// do it itself (DSperate). Leaves the volume to the system keys.
+/// do it itself (feather-ds). Leaves the volume to the system keys.
 pub fn route_to_speaker() -> Result<(), String> {
     let card = Card::detect();
     let mixer = Mixer::new(&card.hw(), false).map_err(|e| format!("mixer: {e}"))?;

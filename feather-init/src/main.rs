@@ -17,8 +17,7 @@ use std::time::Instant;
 
 const PLAYER: &str = "/usr/bin/feather-play";
 const CORE_DIR: &str = "/usr/lib/libretro";
-const DS_EMULATOR_BIN: &str = "/usr/bin/dsperate";
-const DS_CONFIG: &str = "/etc/dsperate/dsperate.ini";
+const DS_PLAYER: &str = "/usr/bin/feather-ds";
 /// The boot log: on the system card's data partition, so a development cycle (flash, boot,
 /// read the log) needs only that card; on the cartridge when /data is missing.
 /// The boot log while running: the settings partition (ext4, cheap to write during boot), copied
@@ -103,8 +102,8 @@ fn play(rom: &str, core: &str) -> String {
             cmd.arg(format!("{CORE_DIR}/{core}")).arg(format!("/cart/{rom}"));
         }
         cmd.stdin(Stdio::null()).stdout(Stdio::null());
-        // DSperate's lines get their arrival time (seconds since power-on) on the way to the log:
-        // its own messages carry none, and they are the start-up timeline.
+        // feather-ds's lines get their arrival time (seconds since power-on) on the way to the log:
+        // its timing lines carry none, and they are the start-up timeline.
         let mut ds_log = None;
         if let Ok(f) = log_file {
             if ds {
@@ -116,9 +115,8 @@ fn play(rom: &str, core: &str) -> String {
         }
         // The panel init already switched on goes to the player as an inherited descriptor (the
         // same DRM file, so the player is master and its first commit needs no mode-set).
-        // DSperate opens the display through SDL, so it gets none.
         let panel = display::take_woken();
-        if let Some(f) = panel.as_ref().filter(|_| !ds) {
+        if let Some(f) = panel.as_ref() {
             use std::os::fd::AsRawFd;
             let fd = f.as_raw_fd();
             cmd.env("FEATHER_DRM_FD", fd.to_string());
@@ -129,18 +127,17 @@ fn play(rom: &str, core: &str) -> String {
             }
         }
         if ds {
-            // DSperate leaves the mixer alone; feather-play sets the same routing itself.
+            // feather-ds leaves the mixer alone, as feather-play does for its own routing.
             if let Err(e) = sound::route_to_speaker() {
                 log(&format!("feather-init: sound routing: {e}"));
             }
-            log(&format!("feather-init: starting DSperate at {:.2}s since power-on", since_power_on()));
+            log(&format!("feather-init: starting feather-ds at {:.2}s since power-on", since_power_on()));
         }
-        // init must not keep the DRM file open: once the player exits, a fresh open (the
-        // message screen) has to be able to become master. Closed before the spawn for DSperate,
-        // which becomes master itself.
+        // init must not keep the DRM file open once the player runs: when it exits, a fresh open
+        // (the message screen) has to be able to become master.
         if ds {
-            drop(panel);
             let child = cmd.spawn();
+            drop(panel);
             drop(cmd);
             match child {
                 Ok(mut c) => {
@@ -156,7 +153,7 @@ fn play(rom: &str, core: &str) -> String {
                     }
                     continue;
                 }
-                Err(e) => return format!("cannot start DSperate: {e}"),
+                Err(e) => return format!("cannot start feather-ds: {e}"),
             }
         }
         let child = cmd.spawn();
@@ -177,25 +174,14 @@ fn play(rom: &str, core: &str) -> String {
     }
 }
 
-/// DSperate's command line and environment. Its configuration is the read-only file in the image;
-/// what it writes for itself (caches) goes to the settings partition.
+/// feather-ds's command line and environment: the ROM, and a cache folder on the settings
+/// partition (the ROM read-ahead record). Display, sound and input it finds itself.
 fn ds_command(rom: &str) -> Command {
-    let mut cmd = Command::new(DS_EMULATOR_BIN);
-    cmd.arg("--config").arg(DS_CONFIG).arg(format!("/cart/{rom}"));
-    let home = if system::persistent() { "/data/dsperate" } else { "/tmp" };
-    let _ = std::fs::create_dir_all(home);
-    let card = sound::Card::detect();
-    cmd.env("HOME", home)
-        .env("XDG_CONFIG_HOME", format!("{home}/config"))
-        .env("XDG_CACHE_HOME", format!("{home}/cache"))
-        .env("SDL_VIDEODRIVER", "kmsdrm")
-        .env("SDL_AUDIODRIVER", "alsa")
-        .env("AUDIODEV", format!("plughw:CARD={}", card.id))
-        // KMS numbers the panels by DSI host: display 0 is the bottom panel (dsi0), 1 the top.
-        // The bottom panel's gt911 is the DS touchscreen (the top one is off in the device tree).
-        .env("DS_DUAL_SCREENS", "upper=1,lower=0:goodix")
-        // Stage 5 baseline: DSperate's step-by-step messages, for the start-up timeline.
-        .env("DS_VERBOSE", "1");
+    let mut cmd = Command::new(DS_PLAYER);
+    cmd.arg(format!("/cart/{rom}"));
+    let cache = if system::persistent() { "/data/feather-ds-cache" } else { "/tmp/feather-ds-cache" };
+    let _ = std::fs::create_dir_all(cache);
+    cmd.env("XDG_CACHE_HOME", cache);
     cmd
 }
 
@@ -209,7 +195,7 @@ fn stamp_lines(from: std::process::ChildStderr, mut to: std::fs::File) {
     });
 }
 
-/// Waits for DSperate. The power key (or closing the lid) asks it to stop (SIGTERM: it writes the battery save and
+/// Waits for feather-ds. The power key (or closing the lid) asks it to stop (SIGTERM: it writes the battery save and
 /// exits), then the handheld powers off. Returns why it stopped when that was not the power key.
 fn run_ds(mut child: std::process::Child) -> Option<String> {
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -226,7 +212,7 @@ fn run_ds(mut child: std::process::Child) -> Option<String> {
                     matches!(e, input::Event::Key { name: "POWER", down: true } | input::Event::Switch { name: "LID", on: true })
                 });
                 if power && !asked.swap(true, Ordering::Relaxed) {
-                    log("feather-init: power key or lid: stopping DSperate");
+                    log("feather-init: power key or lid: stopping feather-ds");
                     unsafe { libc::kill(pid, libc::SIGTERM) };
                     // A stuck emulator must not keep the handheld on.
                     for _ in 0..100 {
@@ -235,7 +221,7 @@ fn run_ds(mut child: std::process::Child) -> Option<String> {
                             return;
                         }
                     }
-                    log("feather-init: DSperate did not stop in 10 s, killing it");
+                    log("feather-init: feather-ds did not stop in 10 s, killing it");
                     unsafe { libc::kill(pid, libc::SIGKILL) };
                     return;
                 }
@@ -246,13 +232,13 @@ fn run_ds(mut child: std::process::Child) -> Option<String> {
     done.store(true, Ordering::Relaxed);
     if asked.load(Ordering::Relaxed) {
         if let Ok(st) = &status {
-            log(&format!("feather-init: DSperate stopped ({})", describe_exit(st)));
+            log(&format!("feather-init: feather-ds stopped ({})", describe_exit(st)));
         }
         power_down();
     }
     Some(match status {
         Ok(st) => describe_exit(&st),
-        Err(e) => format!("cannot wait for DSperate: {e}"),
+        Err(e) => format!("cannot wait for feather-ds: {e}"),
     })
 }
 
