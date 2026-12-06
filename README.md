@@ -12,7 +12,8 @@ It runs on two devices:
 | Where Feather lives | SD card in slot 1 | internal eMMC (replaces Android) |
 | Cartridge | SD card in slot 2 | SD card in the slot |
 | Games | Game Boy, Game Boy Color, Game Boy Advance | the same, plus Nintendo DS on both screens with touch |
-| Power-on to the game | about **1.6 s** | about **1.1 s** (GB/GBA), **1.2 s** (DS) |
+| Power-on to the game | about **1.25 s** | about **1.1 s** (GB/GBA), **1.2 s** (DS) |
+| Screen refresh | 59.73 Hz, a GBA's own rate | 59.83 Hz, a DS's own rate |
 
 | | |
 |---|---|
@@ -29,7 +30,8 @@ The steps below were measured on the RG353VS; the RG DS uses the same approach.
 |---|---|
 | Generic arm64 kernel, full U-Boot | 11.5 s |
 | Custom minimal kernel | 3.5 s |
-| Falcon boot, compressed kernel and rootfs, early panel start | **1.6 s** |
+| Falcon boot, compressed kernel and rootfs, early panel start | 1.6 s |
+| Today's build | **1.25 s** |
 
 ### How
 
@@ -39,11 +41,12 @@ straight from a FIT image ("falcon" boot). The device-tree fixups U-Boot would n
 boot are baked in at build time.
 
 **A small kernel.** The kernel config starts from `allnoconfig` and only adds the drivers
-each device actually uses. There's no networking, HDMI, Wi-Fi, GPU or module support (the RG DS
-kernel has USB, only for a live log over the cable while developing).
-The image is 6.2 MB, and it's LZ4-compressed in the FIT, so SPL only reads about 3 MB.
+each device actually uses. There's no networking, HDMI, Wi-Fi, GPU or module support (USB is
+there only for a live log over the cable while developing).
+The image is LZ4-compressed in the FIT, so SPL only reads about 3.5 MB.
 
-**A compressed rootfs.** The whole system is a 6.3 MB read-only EROFS image (LZ4).
+**A compressed rootfs.** The whole system is a read-only EROFS image (LZ4): 6.4 MB on the RG353VS,
+12.8 MB on the RG DS (the DS core is most of the difference).
 
 **No UHS tuning.** The SD cards' UHS-I mode spends 130-270 ms tuning at every boot. That's
 more than it saves on the few MB Feather reads, so both slots run in plain high-speed mode.
@@ -53,8 +56,20 @@ emulator. There's no systemd, shell or login.
 
 **Starting things in parallel.** A panel takes about 0.4-0.55 s to power up, so init turns it on
 right away (a non-blocking mode-set, so the RG DS's two panels power up side by side) and passes
-the open display to the emulator. The settings partition gets mounted while the cartridge card is
-still being detected, and the sound starts after the first frame, not before it.
+the open display to the emulator. The settings partition, the sound routing and a first battery
+reading all happen while the cartridge card is still being detected, and the sound starts after the
+first frame, not before it.
+
+### Games at their own speed
+
+Handheld panels refresh at about 60 Hz, but a GBA runs at 59.73 frames per second and a DS at 59.83.
+Most emulators either run the game slightly fast or slow, or stretch the sound to hide the
+difference. Feather sets the panel to the game's own rate instead: when it switches the panel on,
+`feather-init` changes only the blanking (the invisible lines and pixels around the picture), so the
+pixel clock and the panel's power-up stay exactly as before. The real clock of each panel was measured
+on the device (the RG DS's asks for 60.00 Hz and actually runs at 59.61), so the rates are within
+0.01 % of the hardware's. Each device is tuned for the games it mostly plays: the RG353VS for GB/GBA,
+the RG DS for DS. A small rate control on the sound covers whatever difference is left.
 
 ## Download
 
@@ -88,6 +103,25 @@ than one game, Feather tells you on screen.
 Volume and brightness are remembered between boots. On the RG DS, closing the lid does the same
 as the power button.
 
+**Headphones:** plugging them in moves the sound from the speaker to the headphones and back, on both
+devices, also when they're already in at power-on.
+
+**Lights:**
+
+| Light | Meaning |
+|---|---|
+| Green | On |
+| Amber | Charging (the RG DS's second light; on the RG353VS its one light turns amber) |
+| Red | Battery at 15 % or less; blinking at 5 % or less, faster as it drops |
+
+When the battery is nearly empty (about 2 %, or 3.45 V), Feather writes the game's save, shows
+"Battery empty, game saved" for a second and turns off. Powering on with an empty battery shows a
+charging screen while a charger is in (the game starts once there's enough charge), or turns off
+right away without one.
+
+**Rumble:** games that rumble (GB/GBC rumble carts, GBA rumble games, DS Rumble Pak games) drive the
+device's motor.
+
 **DS games (RG DS):** both screens, touch on the bottom one, through DSperate's emulator core with
 Feather's own player: no menus or on-screen messages, the game is the first thing you see. Game
 Boy and GBA games use the top screen; the bottom one stays off.
@@ -104,8 +138,14 @@ include any games or BIOS files.
 
 **Logs:** the `FEATHER` drive has `feather-log.txt`, the log from the last boot. To get the log on
 the cartridge instead (handy while testing, and the only way on the RG DS), put an empty
-`feather-log.txt` on the cartridge card: Feather overwrites it at every power-off. On the RG DS
-the log also streams live over the USB-C cable (see [Anbernic RG DS](#anbernic-rg-ds)).
+`feather-log.txt` on the cartridge card: Feather overwrites it at every power-off.
+
+**Live log over USB:** with a USB cable from a PC in the device (the RG DS's charging port; the
+RG353VS's regular bottom port, not OTG), the device shows up as a USB serial port carrying the whole
+log (kernel, `feather-init`, the player) as it happens. Install `tools/70-feather-devlink.rules` in
+`/etc/udev/rules.d/` (it makes the port `/dev/feather`, readable by the logged-in user) and run
+`tools/devlog.sh FILE`, which appends each boot's log to FILE. Use a cable that carries data: many
+charging cables don't.
 
 ## Building
 
@@ -166,12 +206,6 @@ SPL boot the card in the SD slot, if that holds a U-Boot FIT at 8 MiB (a ROCKNIX
 SPL goes straight to the eMMC (the slot holds the cartridge, so trying it at every boot would cost
 time).
 
-**Live log over USB:** with the cable in, the RG DS shows up on a PC as a USB serial port carrying
-the whole log (kernel, `feather-init`, the players) as it happens. Install
-`tools/70-feather-devlink.rules` in `/etc/udev/rules.d/` (it makes the port `/dev/feather`,
-readable by the logged-in user) and run `tools/devlog.sh FILE`, which appends each boot's log to
-FILE.
-
 The eMMC already has room for a second system (an empty slot B: kernel space at 20 MiB and
 a 128 MiB partition after the first system) for A/B updates later.
 
@@ -204,18 +238,18 @@ settings and BIOS files.
 - The RG353VS device tree is set up for units with the Sitronix ST7703 panel and 1 GB of RAM.
   If yours has the NewVision NV3051D panel, remove the `&panel` override in
   `external/board/rg353vs/rk3566-feather-rg353vs.dts`.
-- No battery warning, rumble or headphone switching yet.
+- Rumble and the empty-battery shutdown are built but not yet tried on the hardware (no rumble game
+  at hand; the battery hasn't run down yet).
 - The RG DS has no installer and no download yet: it's written with `rkdeveloptool`.
 - DS games start on a plain white screen for a moment, as on a real DS while a game sets up.
 
 ## Planned
 
 - F + power (or closing the RG DS lid) saves exactly where you are and the next boot picks up
-  there (a resume point stored on the cartridge card). Power alone stays a normal power-off.
+  there (a resume point stored on the cartridge card). Power alone stays a normal power-off. A card
+  moved to the other device resumes there too, as long as both run the same emulator version.
 - More emulators, starting with PlayStation.
-- One player for every system (today GB/GBA and DS have separate ones).
 - GPU support (for PS1 and shaders). Game Boy games will keep booting just as fast.
-- Battery warnings, rumble and headphone switching.
 
 ## License
 
