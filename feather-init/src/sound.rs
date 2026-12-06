@@ -4,8 +4,41 @@ use alsa::mixer::{Mixer, SelemChannelId};
 use alsa::pcm::{Access, Format, HwParams, PCM};
 use alsa::Direction;
 
-const CARD: &str = "hw:CARD=rk817int";
 const RATE: u32 = 48_000;
+
+/// A sound card Feather knows: the RK817 codec, wired differently on each board.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Card {
+    /// ALSA card id (the card name without punctuation).
+    pub id: &'static str,
+    /// The codec's "Playback Mux" item that reaches the speaker: the RG353VS drives its speaker
+    /// from the codec's class-D output ("SPK"); the RG DS feeds its amplifiers from the
+    /// headphone outputs ("HP", the codec's default).
+    pub mux_item: &'static str,
+}
+
+const KNOWN_CARDS: [Card; 2] = [Card { id: "rk817int", mux_item: "SPK" }, Card { id: "rk817ext", mux_item: "HP" }];
+
+/// The known card listed in /proc/asound/cards (` 0 [rk817ext      ]: simple-card - rk817_ext`);
+/// the RG353VS one when none is.
+pub fn pick_card(proc_cards: &str) -> Card {
+    KNOWN_CARDS
+        .into_iter()
+        .find(|c| proc_cards.lines().any(|l| l.contains(&format!("[{}", c.id))))
+        .unwrap_or(KNOWN_CARDS[0])
+}
+
+impl Card {
+    /// The card of this device.
+    pub fn detect() -> Card {
+        pick_card(&std::fs::read_to_string("/proc/asound/cards").unwrap_or_default())
+    }
+
+    /// Its ALSA device name.
+    pub fn hw(&self) -> String {
+        format!("hw:CARD={}", self.id)
+    }
+}
 
 pub struct Speaker {
     controls: Vec<String>,
@@ -14,7 +47,8 @@ pub struct Speaker {
 impl Speaker {
     /// Unmutes every playback control and sets them to 80 %; remembers their names for the screen.
     pub fn open() -> Result<Speaker, String> {
-        let mixer = Mixer::new(CARD, false).map_err(|e| format!("mixer: {e}"))?;
+        let card = Card::detect();
+        let mixer = Mixer::new(&card.hw(), false).map_err(|e| format!("mixer: {e}"))?;
         let mut controls = Vec::new();
         for elem in mixer.iter() {
             let Some(se) = alsa::mixer::Selem::new(elem) else { continue };
@@ -26,10 +60,11 @@ impl Speaker {
                 let (lo, hi) = se.get_playback_volume_range();
                 let _ = se.set_playback_volume_all(lo + (hi - lo) * 8 / 10);
             }
-            // The RK817 routes its DAC to the headphone jack by default; send it to the speaker.
+            // The RK817 routes its DAC to the headphone outputs by default; point it at what
+            // feeds this board's speaker.
             if se.is_enumerated() && name == "Playback Mux" {
-                let spk = se.iter_enum().ok().and_then(|items| items.flatten().position(|i| i == "SPK"));
-                if let Some(idx) = spk {
+                let item = se.iter_enum().ok().and_then(|items| items.flatten().position(|i| i == card.mux_item));
+                if let Some(idx) = item {
                     let _ = se.set_enum_item(SelemChannelId::mono(), idx as u32);
                 }
             }
@@ -44,7 +79,7 @@ impl Speaker {
 
     /// A sine tone with a short fade in and out, blocking until it has played.
     pub fn tone(&self, freq: f64, secs: f64) -> Result<(), String> {
-        let pcm = PCM::new(CARD, Direction::Playback, false).map_err(|e| format!("pcm: {e}"))?;
+        let pcm = PCM::new(&Card::detect().hw(), Direction::Playback, false).map_err(|e| format!("pcm: {e}"))?;
         {
             let hw = HwParams::any(&pcm).map_err(|e| e.to_string())?;
             hw.set_channels(2).map_err(|e| format!("channels: {e}"))?;
@@ -66,5 +101,20 @@ impl Speaker {
         io.writei(&buf).map_err(|e| format!("write: {e}"))?;
         pcm.drain().map_err(|e| format!("drain: {e}"))?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn picks_the_card_by_id() {
+        let ext = " 0 [rk817ext      ]: simple-card - rk817_ext\n";
+        assert_eq!(pick_card(ext).id, "rk817ext");
+        assert_eq!(pick_card(ext).mux_item, "HP");
+        assert_eq!(pick_card(ext).hw(), "hw:CARD=rk817ext");
+        assert_eq!(pick_card(" 0 [rk817int      ]: simple-card - rk817_int\n").mux_item, "SPK");
+        assert_eq!(pick_card("").id, "rk817int");
     }
 }

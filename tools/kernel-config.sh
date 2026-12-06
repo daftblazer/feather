@@ -1,11 +1,12 @@
 #!/bin/sh
-# Regenerates external/board/rg353vs/linux.defconfig (what Buildroot builds) from linux.config
+# Regenerates external/board/BOARD/linux.defconfig (what Buildroot builds) from linux.config
 # (the readable list, merged onto allnoconfig) and prints any requested option that did not stick.
-# Usage: tools/kernel-config.sh KERNEL_SOURCE_DIR   (a clean, unconfigured tree of the same version)
+# Usage: tools/kernel-config.sh BOARD KERNEL_SOURCE_DIR   (a clean, unconfigured tree of the same version)
 # Needs an aarch64 cross compiler on PATH as aarch64-linux-gcc (Buildroot's host/bin has one).
 set -e
-SRC=$(realpath "${1:?kernel source dir}")
-BOARD=$(realpath "$(dirname "$0")/../external/board/rg353vs")
+BOARD_NAME=${1:?board (rg353vs, rg-ds)}
+SRC=$(realpath "${2:?kernel source dir}")
+BOARD=$(realpath "$(dirname "$0")/../external/board/$BOARD_NAME")
 OUT=$(realpath -m "${FEATHER_KCONFIG_OUT:-$(dirname "$0")/../build/kconfig}")
 mkdir -p "$OUT"
 export ARCH=arm64 CROSS_COMPILE=aarch64-linux-

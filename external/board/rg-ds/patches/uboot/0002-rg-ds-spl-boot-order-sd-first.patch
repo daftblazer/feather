@@ -1,0 +1,19 @@
+From: Feather
+Subject: [PATCH] arm: dts: rk3568-anbernic-rg-ds: SPL boots from the SD slot before the eMMC
+---
+--- a/arch/arm/dts/rk3568-anbernic-rg-ds-u-boot.dtsi
++++ b/arch/arm/dts/rk3568-anbernic-rg-ds-u-boot.dtsi
+@@ -39,3 +39,13 @@
+ &vccio_sd {
+ 	bootph-pre-ram;
+ };
++
++/*
++ * Feather: the SD slot first, then the eMMC. The generic order ("same-as-spl" first) would pick
++ * the eMMC whenever SPL itself came from there, so a card could never override it.
++ */
++/ {
++	chosen {
++		u-boot,spl-boot-order = &sdmmc0, &sdhci;
++	};
++};

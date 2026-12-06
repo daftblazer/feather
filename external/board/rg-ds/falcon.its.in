@@ -1,0 +1,37 @@
+/dts-v1/;
+/* SPL loads this instead of U-Boot proper: TF-A, then Linux with its device tree. */
+/ {
+	description = "Feather: TF-A + Linux, no U-Boot proper";
+	#address-cells = <1>;
+	images {
+		kernel {
+			description = "Linux";
+			data = /incbin/("Image.lz4");
+			type = "kernel";
+			os = "linux";
+			arch = "arm64";
+			compression = "lz4";
+			load = <0x02000000>;
+			entry = <0x02000000>;
+		};
+		fdt {
+			description = "Feather device tree";
+			data = /incbin/("rk3568-feather-rg-ds.dtb");
+			type = "flat_dt";
+			arch = "arm64";
+			compression = "none";
+			/* Clear of the kernel's image and BSS */
+			load = <0x0a000000>;
+		};
+@ATF_IMAGES@
+	};
+	configurations {
+		default = "feather";
+		feather {
+			description = "rk3568-feather-rg-ds";
+			firmware = "atf-1";
+			loadables = "kernel"@ATF_LOADABLES@;
+			fdt = "fdt";
+		};
+	};
+};

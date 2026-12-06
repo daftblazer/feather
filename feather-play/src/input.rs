@@ -159,6 +159,8 @@ mod tests {
         assert_eq!(key_bit(0x130), Some(1 << 0)); // south = B
         assert_eq!(key_bit(0x13c), None); // MODE is reserved
         assert_eq!(key_bit(115), None); // volume
+        assert_eq!(key_bit(102), None); // RG DS MENU (KEY_HOME): feather-init's modifier
+        assert_eq!(key_bit(164), None); // RG DS PLAY (KEY_PLAYPAUSE): unused
     }
 
     #[test]

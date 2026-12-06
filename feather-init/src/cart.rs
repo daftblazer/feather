@@ -237,6 +237,17 @@ mod tests {
     }
 
     #[test]
+    fn emmc_root_leaves_the_sd_card_as_the_cartridge() {
+        // RG DS: the system is on the eMMC (mmcblk0 with its boot and RPMB partitions), the SD
+        // slot is mmcblk1; with no card inserted there is no cartridge at all.
+        let emmc = ["mmcblk0", "mmcblk0p1", "mmcblk0p2", "mmcblk0p3", "mmcblk0boot0", "mmcblk0boot1", "mmcblk0rpmb"];
+        assert!(cartridge_disks(&s(&emmc), "mmcblk0").is_empty());
+        let mut with_card = s(&emmc);
+        with_card.extend(s(&["mmcblk1", "mmcblk1p1"]));
+        assert_eq!(cartridge_disks(&with_card, "mmcblk0"), s(&["mmcblk1"]));
+    }
+
+    #[test]
     fn root_device_from_mountinfo() {
         let mi = "21 1 179:1 / / ro,relatime shared:1 - ext4 /dev/root ro\n22 21 0:5 / /dev rw - devtmpfs devtmpfs rw\n";
         assert_eq!(root_dev(mi), Some("179:1".into()));

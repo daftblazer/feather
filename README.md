@@ -101,7 +101,27 @@ FEATHER_BIOS_DIR=/path/to/bios make
 ```
 
 The kernel config lives in `external/board/rg353vs/linux.config`. After changing it, run
-`tools/kernel-config.sh` to regenerate `linux.defconfig`.
+`tools/kernel-config.sh rg353vs KERNEL_SOURCE_DIR` to regenerate `linux.defconfig`.
+
+### Anbernic RG DS (work in progress)
+
+```sh
+make BOARD=rg-ds
+```
+
+This builds into `build/rg-ds/images/`:
+
+- `emmc.img`: the system for the internal eMMC. It replaces Android, and there is no SD-card
+  install: write it from maskrom (USB) mode with `rkdeveloptool`, whole disk from sector 0.
+  SPL boots a card in the SD slot first if that holds a U-Boot FIT at 8 MiB (a ROCKNIX card, or
+  `devcard.img`), and otherwise the eMMC.
+- `devcard.img`: an SD card for bring-up while Android is still on the eMMC. Anbernic's loader
+  loads U-Boot from it, which starts Feather with a device tree that hides the eMMC.
+- `usb-loader.bin`: `rkdeveloptool db usb-loader.bin` runs Feather's SPL from RAM over USB without
+  touching the eMMC (its payload is U-Boot proper, not the falcon kernel FIT).
+
+Holding VOLUME DOWN while the device powers on sends it back to USB maskrom mode, so a bad
+system on the eMMC can always be replaced. The game runs on the top screen; the bottom one stays off.
 
 ## Flashing
 

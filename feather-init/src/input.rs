@@ -86,6 +86,9 @@ fn key_name(code: u16) -> &'static str {
         0x13a => "SELECT",
         0x13b => "START",
         0x13c => "MODE",
+        // RG DS: its MENU key is KEY_HOME and its HOME key (on the ADC) is BTN_MODE; both are the
+        // system modifier like the RG353VS's F key. Its PLAY key (KEY_PLAYPAUSE) is left unused.
+        102 => "MODE",
         0x13d => "THUMBL",
         0x13e => "THUMBR",
         0x220 => "UP",

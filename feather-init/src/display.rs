@@ -73,13 +73,15 @@ impl Screen {
 
     fn setup(card: Card) -> Result<Screen, String> {
         let res = card.resource_handles().map_err(|e| format!("resources: {e}"))?;
-        let (conn, mode) = res
-            .connectors()
-            .iter()
-            .filter_map(|&c| card.get_connector(c, false).ok())
-            .find(|c| c.state() == connector::State::Connected && !c.modes().is_empty())
-            .map(|c| (c.handle(), c.modes()[0]))
-            .ok_or("no connected output")?;
+        let (conn, mode) = pick_output(
+            res.connectors()
+                .iter()
+                .filter_map(|&c| card.get_connector(c, false).ok())
+                .filter(|c| c.state() == connector::State::Connected && !c.modes().is_empty())
+                .map(|c| ((c.handle(), c.modes()[0]), crtc_rank(&card, &res, &c)))
+                .collect(),
+        )
+        .ok_or("no connected output")?;
         let crtc: crtc::Handle = {
             let info = card.get_connector(conn, false).map_err(|e| e.to_string())?;
             let enc = info
@@ -223,5 +225,38 @@ impl Canvas<'_> {
                 }
             }
         }
+    }
+}
+/// Where a connected connector's picture comes from, as the highest CRTC index its encoder can
+/// use. The RG DS has two panels: the top one hangs off the second video port (vp1), the
+/// bottom one off the first (vp0), so the highest rank is the top screen. One-panel devices
+/// have one connected output and any rank picks it.
+fn crtc_rank(card: &Card, res: &drm::control::ResourceHandles, conn: &connector::Info) -> usize {
+    let enc = conn.current_encoder().or_else(|| conn.encoders().first().copied());
+    let Some(enc) = enc.and_then(|e| card.get_encoder(e).ok()) else { return 0 };
+    res.filter_crtcs(enc.possible_crtcs())
+        .iter()
+        .filter_map(|h| res.crtcs().iter().position(|c| c == h))
+        .max()
+        .unwrap_or(0)
+}
+
+/// The candidate with the highest rank (the first one on a tie).
+fn pick_output<T>(candidates: Vec<(T, usize)>) -> Option<T> {
+    let best = candidates.iter().map(|c| c.1).max()?;
+    candidates.into_iter().find(|c| c.1 == best).map(|c| c.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn top_panel_is_the_highest_video_port() {
+        assert_eq!(pick_output(vec![("bottom", 0), ("top", 1)]), Some("top"));
+        assert_eq!(pick_output(vec![("top", 1), ("bottom", 0)]), Some("top"));
+        assert_eq!(pick_output(vec![("only", 0)]), Some("only"));
+        assert_eq!(pick_output(vec![("a", 0), ("b", 0)]), Some("a"));
+        assert_eq!(pick_output::<&str>(vec![]), None);
     }
 }

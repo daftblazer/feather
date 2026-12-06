@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
+/*
+ * The development SD card for an RG DS that still runs Android from its eMMC: the same system, but
+ * Linux cannot see the eMMC at all (feather-init would take any other mmc disk for the cartridge
+ * and mount it). The card is booted by U-Boot proper (extlinux), which loads this device tree.
+ */
+#include "rk3568-feather-rg-ds.dts"
+
+/ {
+	/* Disk signature 0x46454443 ("FEDC") of devcard.img */
+	chosen {
+		bootargs = "root=PARTUUID=46454443-01 rootfstype=erofs rootwait ro quiet initcall_debug log_buf_len=4M";
+	};
+};
+
+&sdhci {
+	status = "disabled";
+};

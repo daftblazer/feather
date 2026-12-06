@@ -13,9 +13,31 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 
-const MIXER_CARD: &str = "hw:CARD=rk817int";
-/// Raw hardware first, the converting plug layer if the codec refuses the parameters.
-const PCM_NAMES: [&str; 2] = ["hw:CARD=rk817int", "plughw:CARD=rk817int"];
+/// A sound card Feather knows: the RK817 codec, wired differently on each board.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Card {
+    /// ALSA card id (the card name without punctuation).
+    pub id: &'static str,
+    /// The codec's "Playback Mux" item that reaches the speaker: the RG353VS drives its speaker
+    /// from the codec's class-D output ("SPK"); the RG DS feeds its amplifiers from the
+    /// headphone outputs ("HP", the codec's default).
+    pub mux_item: &'static str,
+}
+
+const KNOWN_CARDS: [Card; 2] = [Card { id: "rk817int", mux_item: "SPK" }, Card { id: "rk817ext", mux_item: "HP" }];
+
+/// The known card listed in /proc/asound/cards (` 0 [rk817ext      ]: simple-card - rk817_ext`);
+/// the RG353VS one when none is.
+pub fn pick_card(proc_cards: &str) -> Card {
+    KNOWN_CARDS
+        .into_iter()
+        .find(|c| proc_cards.lines().any(|l| l.contains(&format!("[{}", c.id))))
+        .unwrap_or(KNOWN_CARDS[0])
+}
+
+fn detect_card() -> Card {
+    pick_card(&std::fs::read_to_string("/proc/asound/cards").unwrap_or_default())
+}
 /// The codec's rate; the core's audio is resampled to it in `Audio::push`.
 const OUT_RATE: u32 = 48_000;
 /// ALSA's own buffer: the ring's content is what is left of the latency budget.
@@ -160,18 +182,19 @@ pub struct Audio {
     pub step: f64,
 }
 
-/// Unmutes the playback controls and sends the DAC to the speaker (the RK817 defaults to the
-/// headphone jack). The volume is feather-init's business.
+/// Unmutes the playback controls and points the DAC at what feeds the speaker (the RK817 defaults
+/// to the headphone outputs). The volume is feather-init's business.
 fn set_mixer() -> Result<(), String> {
-    let mixer = Mixer::new(MIXER_CARD, false).map_err(|e| format!("mixer: {e}"))?;
+    let card = detect_card();
+    let mixer = Mixer::new(&format!("hw:CARD={}", card.id), false).map_err(|e| format!("mixer: {e}"))?;
     for elem in mixer.iter() {
         let Some(se) = alsa::mixer::Selem::new(elem) else { continue };
         if se.has_playback_switch() {
             let _ = se.set_playback_switch_all(1);
         }
         if se.is_enumerated() && se.get_id().get_name().ok() == Some("Playback Mux") {
-            let spk = se.iter_enum().ok().and_then(|items| items.flatten().position(|i| i == "SPK"));
-            if let Some(idx) = spk {
+            let item = se.iter_enum().ok().and_then(|items| items.flatten().position(|i| i == card.mux_item));
+            if let Some(idx) = item {
                 let _ = se.set_enum_item(SelemChannelId::mono(), idx as u32);
             }
         }
@@ -182,8 +205,10 @@ fn set_mixer() -> Result<(), String> {
 /// Opens the codec for 48 kHz S16 stereo; returns the PCM and its period size in frames.
 fn open_pcm() -> Result<(PCM, usize), String> {
     let mut last = String::new();
-    for name in PCM_NAMES {
-        match try_open(name) {
+    let id = detect_card().id;
+    // Raw hardware first, the converting plug layer if the codec refuses the parameters.
+    for name in [format!("hw:CARD={id}"), format!("plughw:CARD={id}")] {
+        match try_open(&name) {
             Ok(r) => return Ok(r),
             Err(e) => last = format!("{name}: {e}"),
         }
@@ -283,6 +308,14 @@ impl Drop for Audio {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn picks_the_card_by_id() {
+        let ext = " 0 [rk817ext      ]: simple-card - rk817_ext\n";
+        assert_eq!(pick_card(ext).mux_item, "HP");
+        assert_eq!(pick_card(" 0 [rk817int      ]: simple-card - rk817_int\n").mux_item, "SPK");
+        assert_eq!(pick_card("").id, "rk817int");
+    }
 
     #[test]
     fn drc_is_nominal_at_target_and_clamped() {

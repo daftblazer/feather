@@ -13,7 +13,6 @@ use std::time::{Duration, Instant};
 const DATA_DIR: &str = "/data";
 pub const SHARE_DIR: &str = "/feather";
 const SETTINGS: &str = "/data/settings";
-const MIXER_CARD: &str = "hw:CARD=rk817int";
 const KEY_VOL_DOWN: &str = "VOL-";
 const KEY_VOL_UP: &str = "VOL+";
 const KEY_MODE: &str = "MODE";
@@ -155,7 +154,7 @@ fn with_store<R>(f: impl FnOnce(&mut Store) -> R) -> Option<R> {
 }
 
 fn apply_volume(step: u32) {
-    let Ok(mixer) = Mixer::new(MIXER_CARD, false) else { return };
+    let Ok(mixer) = Mixer::new(&crate::sound::Card::detect().hw(), false) else { return };
     let mut any = false;
     for pass in 0..2 {
         for elem in mixer.iter() {

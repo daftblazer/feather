@@ -1,0 +1,65 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
+/*
+ * Feather for the Anbernic RG DS, booting from its internal eMMC.
+ *
+ * Like the RG353VS board, Feather boots without U-Boot proper (SPL -> TF-A -> Linux), so the
+ * fixups U-Boot proper would make to the device tree are made here at build time. They match
+ * what ROCKNIX's U-Boot passed to Linux on this device (memory node).
+ */
+#include "rockchip/rk3568-anbernic-rg-ds.dts"
+
+/ {
+	/* 3 GB of RAM; the first 2 MB stay with TF-A */
+	memory@200000 {
+		device_type = "memory";
+		reg = <0x0 0x00200000 0x0 0xbfe00000>;
+	};
+
+	/* SPL's boot timings (CONFIG_BOOTSTAGE_STASH_ADDR): kept for feather-init to log */
+	reserved-memory {
+		#address-cells = <2>;
+		#size-cells = <2>;
+		ranges;
+
+		bootstage@f000000 {
+			reg = <0x0 0x0f000000 0x0 0x1000>;
+		};
+	};
+
+	/*
+	 * The root is found by the disk signature in the image's MBR (board genimage.cfg): 0x46454453
+	 * ("FEDS"), different from the RG353VS card's "FEAT" so images are never mixed up.
+	 */
+	chosen {
+		bootargs = "root=PARTUUID=46454453-01 rootfstype=erofs rootwait ro quiet initcall_debug log_buf_len=4M";
+	};
+};
+
+/*
+ * Boot time, as on the RG353VS: the SD slot skips UHS-I (its tuning cost 130-270 ms per card at
+ * every boot); nothing here drives Wi-Fi, so its nodes would only retry deferred probes.
+ */
+&sdmmc0 {
+	/delete-property/ sd-uhs-sdr104;
+};
+
+&sdmmc2 {
+	status = "disabled";
+};
+
+/*
+ * One screen: the game is on the TOP panel (dsi1, vp1). The bottom panel (dsi0, vp0), its
+ * D-PHY and its backlight are switched off, so userspace sees a single DRM connector and the
+ * bottom panel stays unpowered (its regulators are only enabled by the panel driver).
+ */
+&dsi0 {
+	status = "disabled";
+};
+
+&dsi_dphy0 {
+	status = "disabled";
+};
+
+&backlight0 {
+	status = "disabled";
+};

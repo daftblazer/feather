@@ -1,0 +1,67 @@
+From: Feather
+Subject: [PATCH] board: anbernic: rg-ds: SPL maskrom escape on VOLUME DOWN
+
+Holding VOLUME DOWN as SPL starts sends the SoC back to the boot ROM in USB download mode.
+---
+--- a/board/anbernic/rg-ds_rk3568/rg-ds-rk3568.c
++++ b/board/anbernic/rg-ds_rk3568/rg-ds-rk3568.c
+@@ -0,0 +1,53 @@
++// SPDX-License-Identifier: GPL-2.0+
++/*
++ * Anbernic RG DS: the maskrom escape hatch (Feather).
++ *
++ * Holding VOLUME DOWN while the console powers up sends the SoC back to the boot ROM's USB
++ * (maskrom) mode, so a bad system on the eMMC can always be replaced with rkdeveloptool.
++ */
++
++#include <linux/bitops.h>
++#include <asm/io.h>
++#include <asm/arch-rockchip/boot_mode.h>
++
++#define GRF_BASE		0xfdc60000
++/* GPIO3_A pull control: 0x80 + (bank - 1) * 0x10 + (pin / 8) * 4, 2 bits per pin (1 = pull-up) */
++#define GRF_GPIO3A_P		(GRF_BASE + 0x80 + 2 * 0x10)
++#define GPIO3_BASE		0xfe760000
++#define GPIO_SWPORT_DDR_L	0x08
++#define GPIO_EXT_PORT		0x70
++/* gpio-keys-volume in the device tree: vol-down-key is GPIO3_A2, active low */
++#define VOL_DOWN_PIN		2
++
++#define PMUGRF_OS_REG0		0xfdc20200
++#define CRU_GLB_SRST_FST	0xfdd200d4
++#define CRU_GLB_SRST_FST_VALUE	0xfdb9
++
++/*
++ * First thing SPL runs, before the driver model, the console, the timer and any storage access
++ * (so no U-Boot GPIO or pinctrl API: it must work with nothing else up, even on a system whose
++ * storage is corrupt). The pin is read through plain registers.
++ */
++int board_early_init_f(void)
++{
++	int i;
++
++	/* Pull-up on, input direction (the pin comes out of reset as a GPIO input anyway) */
++	writel(0x3 << (VOL_DOWN_PIN * 2 + 16) | 0x1 << (VOL_DOWN_PIN * 2), GRF_GPIO3A_P);
++	writel(BIT(VOL_DOWN_PIN + 16), GPIO3_BASE + GPIO_SWPORT_DDR_L);
++
++	/*
++	 * Held means low on every one of 256 reads, a few microseconds in all: lets the pull-up
++	 * settle and ignores a glitch. There is no timer to wait on yet.
++	 */
++	for (i = 0; i < 256; i++) {
++		if (readl(GPIO3_BASE + GPIO_EXT_PORT) & BIT(VOL_DOWN_PIN))
++			return 0;
++	}
++
++	/* Tell the boot ROM to stay in USB download mode, then reset the whole SoC */
++	writel(BOOT_BROM_DOWNLOAD, PMUGRF_OS_REG0);
++	writel(CRU_GLB_SRST_FST_VALUE, CRU_GLB_SRST_FST);
++	for (;;)
++		;
++}
+--- a/board/anbernic/rg-ds_rk3568/Makefile
++++ b/board/anbernic/rg-ds_rk3568/Makefile
+@@ -0,0 +1,3 @@
++# SPDX-License-Identifier:     GPL-2.0+
++
++obj-$(CONFIG_XPL_BUILD) += rg-ds-rk3568.o
