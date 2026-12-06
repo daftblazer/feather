@@ -12,9 +12,12 @@ pub struct SaveFile {
     loaded: Vec<u8>,
 }
 
-/// `game.gba` -> `game.sav` in the same folder.
+/// `game.gba` -> `game.sav` in the same folder; `game.srm` instead when only that one exists
+/// (RetroArch's name for the same raw save memory), so a card keeps working in both.
 pub fn save_path(rom: &Path) -> PathBuf {
-    rom.with_extension("sav")
+    let sav = rom.with_extension("sav");
+    let srm = rom.with_extension("srm");
+    if !sav.exists() && srm.exists() { srm } else { sav }
 }
 
 impl SaveFile {
@@ -67,6 +70,18 @@ mod tests {
     #[test]
     fn path_next_to_rom() {
         assert_eq!(save_path(Path::new("/cart/Pokemon Red.gb")), PathBuf::from("/cart/Pokemon Red.sav"));
+    }
+
+    #[test]
+    fn retroarch_srm_is_used_when_there_is_no_sav() {
+        let dir = scratch("srm");
+        let rom = dir.join("g.gbc");
+        assert_eq!(save_path(&rom), dir.join("g.sav"), "neither: a new .sav");
+        fs::write(dir.join("g.srm"), [1u8]).unwrap();
+        assert_eq!(save_path(&rom), dir.join("g.srm"));
+        fs::write(dir.join("g.sav"), [2u8]).unwrap();
+        assert_eq!(save_path(&rom), dir.join("g.sav"), "both: .sav wins");
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

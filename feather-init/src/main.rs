@@ -429,6 +429,12 @@ fn kmsg_dump() -> String {
 
 /// Unmounts the cartridge cleanly and powers off.
 fn power_down() -> ! {
+    // A card that has a feather-log.txt in its top folder gets this session's log at power-off
+    // (opt-in per card, for development: the log is read on a PC with no other system booted).
+    let cart_log = "/cart/feather-log.txt";
+    if log_file() != cart_log && std::path::Path::new(cart_log).exists() {
+        let _ = std::fs::copy(log_file(), cart_log);
+    }
     let cart = cart::unmount();
     system::shutdown(&cart);
     power_off()
