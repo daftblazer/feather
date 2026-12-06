@@ -161,7 +161,19 @@ pub fn unmount() -> String {
         libc::sync();
         libc::umount2(dst.as_ptr(), 0)
     };
-    if rc == 0 { "cart unmounted".into() } else { format!("cart unmount failed: {} (open: {})", std::io::Error::last_os_error(), open_under(MOUNT_POINT)) }
+    if rc == 0 {
+        return "cart unmounted".into();
+    }
+    let err = std::io::Error::last_os_error();
+    // What the kernel thinks is mounted there (an EINVAL "not a mount point" after the log was just
+    // written to the card made no sense, stage 5).
+    let mounts: Vec<String> = std::fs::read_to_string("/proc/self/mountinfo")
+        .unwrap_or_default()
+        .lines()
+        .filter(|l| l.contains(MOUNT_POINT))
+        .map(str::to_string)
+        .collect();
+    format!("cart unmount failed: {err} (open: {}; mountinfo: {})", open_under(MOUNT_POINT), mounts.join(" | "))
 }
 
 /// Files any process has open under `dir`, from /proc/*/fd (empty when none).
