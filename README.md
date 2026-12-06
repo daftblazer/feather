@@ -63,7 +63,7 @@ Put the card in slot 1, a cartridge card in slot 2, and power on.
 ## Using it
 
 **Making a cartridge:** format an SD card as FAT32 or exFAT and put exactly one `.gb`, `.gbc`
-or `.gba` file in the top folder. Saves are written next to it as `<game>.sav`; a RetroArch `<game>.srm` is used instead
+or `.gba` file (on the RG DS also `.nds`) in the top folder; games in subfolders are ignored. Saves are written next to it as `<game>.sav`; a RetroArch `<game>.srm` is used instead
 when the card has no `.sav`, so the card keeps working in both. If the card
 is empty or has more than one game, Feather tells you on screen.
 
@@ -74,10 +74,15 @@ is empty or has more than one game, Feather tells you on screen.
 | F + volume up / down | Brightness |
 | Hold Select at power-on | Hardware test screen (buttons, sticks, sound) |
 
-Volume and brightness are remembered between boots.
+Volume and brightness are remembered between boots. On the RG DS, closing the lid saves and
+turns the device off.
+
+**DS games (RG DS):** both screens, touch on the bottom one, through DSperate's emulator core with
+Feather's own player (no menus or on-screen messages).
 
 **BIOS files:** plug the system card into a PC and it shows up as a drive called `FEATHER`.
-Put your BIOS dumps in its `bios` folder (`gb_bios.bin`, `gbc_bios.bin`, `gba_bios.bin`). They
+Put your BIOS dumps in its `bios` folder (`gb_bios.bin`, `gbc_bios.bin`, `gba_bios.bin`; for DS
+`bios7.bin`, `bios9.bin`, `firmware.bin`). They
 are optional for these systems: without them games just skip the boot animation. Feather
 doesn't include any games or BIOS files. The same drive also has `feather-log.txt`, the log
 from the last boot. To get the log on the cartridge instead (handy while testing), put an empty
