@@ -165,15 +165,19 @@ pub fn unmount() -> String {
         return "cart unmounted".into();
     }
     let err = std::io::Error::last_os_error();
-    // What the kernel thinks is mounted there (an EINVAL "not a mount point" after the log was just
-    // written to the card made no sense, stage 5).
-    let mounts: Vec<String> = std::fs::read_to_string("/proc/self/mountinfo")
+    // Powering off from a message screen with no card in: there was nothing to unmount.
+    if err.raw_os_error() == Some(libc::EINVAL) && !is_mounted() {
+        return "no cart mounted".into();
+    }
+    format!("cart unmount failed: {err} (open: {})", open_under(MOUNT_POINT))
+}
+
+/// Whether something is mounted on the cartridge's mount point.
+fn is_mounted() -> bool {
+    std::fs::read_to_string("/proc/self/mountinfo")
         .unwrap_or_default()
         .lines()
-        .filter(|l| l.contains(MOUNT_POINT))
-        .map(str::to_string)
-        .collect();
-    format!("cart unmount failed: {err} (open: {}; mountinfo: {})", open_under(MOUNT_POINT), mounts.join(" | "))
+        .any(|l| l.split(' ').nth(4) == Some(MOUNT_POINT))
 }
 
 /// Files any process has open under `dir`, from /proc/*/fd (empty when none).
