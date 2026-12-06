@@ -62,3 +62,11 @@
 &hdmi_sound {
 	status = "disabled";
 };
+
+/*
+ * The live log's USB serial gadget (feather-init devlink): the OTG port has only a USB 2 PHY, so
+ * the controller must not try SuperSpeed (the PC then fails to enumerate it), as on the RG DS.
+ */
+&usb_host0_xhci {
+	maximum-speed = "high-speed";
+};
