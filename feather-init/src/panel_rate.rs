@@ -14,9 +14,7 @@ use drm::control::Mode;
 
 /// A Nintendo DS frame: 263 lines of 355 dots, 6 cycles each at 33.513982 MHz.
 pub const DS_HZ: f64 = 33_513_982.0 / (263.0 * 355.0 * 6.0);
-/// A Game Boy (Color, Advance) frame: 70224 cycles of 4.194304 MHz (the RG353VS's target, once its
-/// panel clock is measured).
-#[cfg_attr(not(test), allow(dead_code))]
+/// A Game Boy (Color, Advance) frame: 70224 cycles of 4.194304 MHz.
 pub const GB_HZ: f64 = 4_194_304.0 / 70_224.0;
 
 struct Panel {
@@ -28,9 +26,11 @@ struct Panel {
     target_hz: f64,
 }
 
-const PANELS: [Panel; 1] = [
+const PANELS: [Panel; 2] = [
     // RG DS (both screens, JD9365DA-H3): asks for 60.00 Hz, flips at 59.610 (8399 flips over 140.9 s).
     Panel { mode: (42_062, 1380, 508), real_khz: 41_789.0, target_hz: DS_HZ },
+    // RG353VS (ST7703): asks for 60.024 Hz and flips at 60.02 (the clock is exact); GB/GBA games.
+    Panel { mode: (24_150, 762, 528), real_khz: 24_150.0, target_hz: GB_HZ },
 ];
 
 /// How far the back porches may move.
@@ -90,6 +90,13 @@ mod tests {
     #[test]
     fn gb_rate_on_the_rg_ds_is_one_line_less() {
         assert_eq!(best_totals(41_789.0, GB_HZ, 1380, 508), (1380, 507));
+    }
+
+    #[test]
+    fn rg353vs_lands_on_the_gb_rate() {
+        let (h, v) = best_totals(24_150.0, GB_HZ, 762, 528);
+        let hz = 24_150_000.0 / (h as f64 * v as f64);
+        assert!((hz - GB_HZ).abs() / GB_HZ < 1e-4, "{h}x{v} = {hz}");
     }
 
     #[test]
