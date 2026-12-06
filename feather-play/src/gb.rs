@@ -84,7 +84,7 @@ fn play(core: &mut Core, av: &libretro::AvInfo, save: &mut Option<save::SaveFile
     // One retro_run per vblank runs the core at the panel's rate, not its own, so it also makes
     // its audio that much faster (GB: 60.024 / 59.728 = +0.5 %, as much as DRC can move). Feed
     // that rate as nominal and DRC is left with only the clocks' drift.
-    let mut sound = sound::Sound::start(av.sample_rate * refresh / av.fps);
+    let mut sound = sound::Sound::start(av.sample_rate * refresh / av.fps, refresh);
     eprintln!("feather-play: panel {refresh:.3} Hz, core {:.3} fps, audio {:.0} Hz", av.fps, av.sample_rate);
     // The display sets the pace: one retro_run per vblank. Only when no flip is pending (a
     // duplicate frame) does the clock stand in.

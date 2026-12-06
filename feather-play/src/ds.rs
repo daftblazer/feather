@@ -95,7 +95,7 @@ fn play(core: &DsCore, mut kms: Kms, mut pads: Inputs, file: SaveFile) -> Result
     // The game runs one DS frame per top-panel vblank, so the sound arrives at the DS rate
     // scaled by refresh / 59.8261 Hz; that is the nominal rate and the rate control only learns
     // the clocks' drift.
-    let mut sound = sound::Sound::start(ds_rate * kms.refresh_hz() / ds_fps);
+    let mut sound = sound::Sound::start(ds_rate * kms.refresh_hz() / ds_fps, kms.refresh_hz());
     let mut stats = FrameStats::new();
     let mut timer = SaveTimer::default();
     let mut samples = Vec::new();

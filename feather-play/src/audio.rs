@@ -99,9 +99,6 @@ impl Ring {
         self.buf[start..start + first].copy_from_slice(&samples[..first]);
         self.buf[..take - first].copy_from_slice(&samples[first..take]);
         self.len += take;
-        if take > 0 {
-            self.primed = true;
-        }
         self.note_fill();
         (samples.len() - take) / 2
     }
@@ -109,6 +106,16 @@ impl Ring {
     /// Fills `out` with the oldest samples and the rest with silence. Returns how many frames were
     /// real; a short count after start-up is an underrun.
     pub fn pop(&mut self, out: &mut [i16]) -> usize {
+        // Silence until the ring first reaches half its size (the fill DRC aims for): the game's
+        // first frames come slowly (the recompiler warms up), and playing the first samples at
+        // once ran dry in the first second of every game.
+        if !self.primed {
+            if self.frames() * 2 < self.buf.len() / 2 {
+                out.fill(0);
+                return 0;
+            }
+            self.primed = true;
+        }
         let take = self.len.min(out.len()) & !1;
         let first = take.min(self.buf.len() - self.read);
         out[..first].copy_from_slice(&self.buf[self.read..self.read + first]);
@@ -424,7 +431,16 @@ mod tests {
         assert_eq!(r.underruns, 0, "nothing was played yet");
         r.push(&[7, 7]);
         r.pop(&mut out);
-        assert_eq!(out, [7, 7, 0, 0]);
+        assert_eq!(out, [0; 4], "held back until half full");
+        r.push(&[8, 8, 9, 9, 6, 6]); // 4 frames: half of 8
+        r.pop(&mut out);
+        assert_eq!(out, [7, 7, 8, 8]);
+        r.pop(&mut out);
+        assert_eq!(out, [9, 9, 6, 6]);
+        assert_eq!(r.underruns, 0);
+        r.push(&[5, 5]);
+        r.pop(&mut out);
+        assert_eq!(out, [5, 5, 0, 0]);
         assert_eq!(r.underruns, 1);
         let s = r.take_stats();
         assert_eq!((s.underruns, r.underruns), (1, 0));
