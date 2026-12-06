@@ -6,7 +6,7 @@
 //! overflows while the display sets the pace. A ring that runs dry plays silence for that period;
 //! the stream itself is never restarted.
 
-use alsa::mixer::{Mixer, SelemChannelId};
+use alsa::mixer::Mixer;
 use alsa::pcm::{Access, Format, HwParams, PCM};
 use alsa::Direction;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -18,13 +18,9 @@ use std::thread::JoinHandle;
 pub struct Card {
     /// ALSA card id (the card name without punctuation).
     pub id: &'static str,
-    /// The codec's "Playback Mux" item that reaches the speaker: the RG353VS drives its speaker
-    /// from the codec's class-D output ("SPK"); the RG DS feeds its amplifiers from the
-    /// headphone outputs ("HP", the codec's default).
-    pub mux_item: &'static str,
 }
 
-const KNOWN_CARDS: [Card; 2] = [Card { id: "rk817int", mux_item: "SPK" }, Card { id: "rk817ext", mux_item: "HP" }];
+const KNOWN_CARDS: [Card; 2] = [Card { id: "rk817int" }, Card { id: "rk817ext" }];
 
 /// The ids of the sound cards the kernel registered (/sys/class/sound/cardN/id, e.g. `rk817ext`;
 /// sysfs, because the kernel is built without ALSA's /proc files).
@@ -224,8 +220,8 @@ pub struct Audio {
     pub step: f64,
 }
 
-/// Unmutes the playback controls and points the DAC at what feeds the speaker (the RK817 defaults
-/// to the headphone outputs). The volume is feather-init's business.
+/// Unmutes the playback controls. The volume and the output routing (speaker or headphones, which
+/// follows the jack) are feather-init's business.
 fn set_mixer() -> Result<(), String> {
     let card = detect_card();
     let mixer = Mixer::new(&format!("hw:CARD={}", card.id), false).map_err(|e| format!("mixer: {e}"))?;
@@ -233,12 +229,6 @@ fn set_mixer() -> Result<(), String> {
         let Some(se) = alsa::mixer::Selem::new(elem) else { continue };
         if se.has_playback_switch() {
             let _ = se.set_playback_switch_all(1);
-        }
-        if se.is_enumerated() && se.get_id().get_name().ok() == Some("Playback Mux") {
-            let item = se.iter_enum().ok().and_then(|items| items.flatten().position(|i| i == card.mux_item));
-            if let Some(idx) = item {
-                let _ = se.set_enum_item(SelemChannelId::mono(), idx as u32);
-            }
         }
     }
     Ok(())
@@ -359,8 +349,7 @@ mod tests {
 
     #[test]
     fn picks_the_card_by_id() {
-        assert_eq!(pick_card(&["rk817ext".to_string()]).mux_item, "HP");
-        assert_eq!(pick_card(&["rk817int".to_string()]).mux_item, "SPK");
+        assert_eq!(pick_card(&["rk817ext".to_string()]).id, "rk817ext");
         assert_eq!(pick_card(&[]).id, "rk817int");
     }
 

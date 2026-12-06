@@ -6,7 +6,9 @@
 //! message screen. Holding SELECT while booting shows the hardware test screen instead
 //! (buttons, sticks, sound). SELECT + START or POWER powers off from every screen.
 
+mod battery;
 mod devlink;
+mod jack;
 mod cart;
 mod display;
 mod panel_rate;
@@ -44,6 +46,7 @@ fn main() {
     }
     display::wake();
     devlink::start();
+    battery::start();
     // The settings partition mounts while the cartridge is still being detected.
     let system = std::thread::spawn(system::start);
     let boot = uptime();
@@ -62,6 +65,8 @@ fn cartridge(boot: f64, pads: input::Inputs, system: std::thread::JoinHandle<()>
     let mounted = cart::mount();
     // Settings, the log's place and the power-off path all need /data from here on.
     let _ = system.join();
+    let mut pads = pads;
+    battery::boot_gate(&mut pads);
     let (title, lines) = match mounted {
         Err(e) => {
             write_log(boot, "-", &format!("no cartridge: {e}"));
@@ -97,7 +102,12 @@ fn cartridge(boot: f64, pads: input::Inputs, system: std::thread::JoinHandle<()>
 fn play(rom: &str, core: &str) -> String {
     let started = Instant::now();
     let mut budget = cart::RestartBudget::new(MAX_RESTARTS, RESTART_WINDOW);
+    // The speaker or the headphones before the first sound; a thread follows the plug from here.
+    jack::start();
     loop {
+        if battery::cutoff_fired() {
+            battery_shutdown();
+        }
         // The player must be the only DRM master, so feather-init holds no display here.
         let log_file = std::fs::OpenOptions::new().create(true).append(true).open(log_file());
         let mut cmd = Command::new(PLAYER);
@@ -142,13 +152,14 @@ fn play(rom: &str, core: &str) -> String {
             if let (Some(err), Ok(f)) = (c.stderr.take(), log_file) {
                 copier = Some(stamp_lines(err, f));
             }
-            c.wait()
+            wait_or_cutoff(&mut c)
         });
         // The log is complete before anything unmounts.
         if let Some(t) = copier {
             let _ = t.join();
         }
         let reason = match status {
+            Ok(_) if battery::cutoff_fired() => battery_shutdown(),
             Ok(st) if st.success() => power_down(),
             Ok(st) => describe_exit(&st),
             Err(e) => format!("cannot start {PLAYER}: {e}"),
@@ -177,10 +188,31 @@ fn stamp_lines(from: std::process::ChildStderr, mut to: std::fs::File) -> std::t
         .expect("spawning the log thread")
 }
 
+/// Waits for the player; when the battery cut-off fires meanwhile, stops it (it saves the game).
+fn wait_or_cutoff(child: &mut std::process::Child) -> std::io::Result<std::process::ExitStatus> {
+    loop {
+        if let Some(st) = child.try_wait()? {
+            return Ok(st);
+        }
+        if battery::cutoff_fired() {
+            return stop_player(child, std::time::Duration::from_secs(5));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+}
+
+/// The battery is empty and the game is saved: a one-second message, then power off.
+fn battery_shutdown() -> ! {
+    if let Ok(mut screen) = display::Screen::open() {
+        screen.message("BATTERY EMPTY", &["Game saved.".to_string()]);
+        std::thread::sleep(std::time::Duration::from_secs(1));
+    }
+    power_down()
+}
+
 /// Stops the player the way the power key does: SIGTERM makes it save the game and exit 0; one
 /// that has not exited after `grace` is killed, so a stuck player never keeps the handheld on.
 /// Returns how it ended.
-#[allow(dead_code)] // the battery cut-off is its caller
 fn stop_player(child: &mut std::process::Child, grace: std::time::Duration) -> std::io::Result<std::process::ExitStatus> {
     // SAFETY: signalling a child this process started and has not yet reaped.
     unsafe { libc::kill(child.id() as libc::pid_t, libc::SIGTERM) };
@@ -216,6 +248,9 @@ fn message_screen(title: &str, lines: &[String], mut pads: input::Inputs) -> ! {
     screen.message(title, lines);
     let (mut select, mut start) = (false, false);
     loop {
+        if battery::cutoff_fired() {
+            battery_shutdown();
+        }
         for ev in pads.wait(500) {
             if let input::Event::Key { name, down } = ev {
                 match name {

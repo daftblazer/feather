@@ -15,9 +15,26 @@ pub struct Card {
     /// from the codec's class-D output ("SPK"); the RG DS feeds its amplifiers from the
     /// headphone outputs ("HP", the codec's default).
     pub mux_item: &'static str,
+    /// The mux item for headphones: the headphone outputs on both boards.
+    pub headphone_mux_item: &'static str,
+    /// A DAPM pin switch that powers the speaker amplifiers, where the board has one (the RG DS):
+    /// on with the speaker, off with headphones, since its amplifiers hang on the headphone outputs.
+    pub speaker_switch: Option<&'static str>,
 }
 
-const KNOWN_CARDS: [Card; 2] = [Card { id: "rk817int", mux_item: "SPK" }, Card { id: "rk817ext", mux_item: "HP" }];
+/// One control a routing sets.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Setting {
+    /// An enumerated control's item by name (the "Playback Mux").
+    Mux(&'static str),
+    /// A boolean control by its full name.
+    Switch(&'static str, bool),
+}
+
+const KNOWN_CARDS: [Card; 2] = [
+    Card { id: "rk817int", mux_item: "SPK", headphone_mux_item: "HP", speaker_switch: None },
+    Card { id: "rk817ext", mux_item: "HP", headphone_mux_item: "HP", speaker_switch: Some("Internal Speakers Switch") },
+];
 
 /// The ids of the sound cards the kernel registered (/sys/class/sound/cardN/id, e.g. `rk817ext`;
 /// sysfs, because the kernel is built without ALSA's /proc files).
@@ -46,21 +63,72 @@ impl Card {
         pick_card(&card_ids())
     }
 
+    /// The controls that send the sound to the speaker, or to the headphones when they are plugged in.
+    pub fn routing(&self, headphones: bool) -> Vec<Setting> {
+        let item = if headphones { self.headphone_mux_item } else { self.mux_item };
+        let mut v = vec![Setting::Mux(item)];
+        v.extend(self.speaker_switch.map(|name| Setting::Switch(name, !headphones)));
+        v
+    }
+
+    /// Applies `routing` to the mixer. The mixer is independent of a player's PCM, so this works
+    /// while the game plays.
+    pub fn route(&self, headphones: bool) -> Result<(), String> {
+        let routing = self.routing(headphones);
+        let mixer = Mixer::new(&self.hw(), false).map_err(|e| format!("mixer: {e}"))?;
+        for elem in mixer.iter() {
+            let Some(se) = alsa::mixer::Selem::new(elem) else { continue };
+            for s in &routing {
+                if let Setting::Mux(item) = s {
+                    set_mux(&se, item);
+                }
+            }
+        }
+        drop(mixer);
+        let hctl = alsa::hctl::HCtl::new(&self.hw(), false).map_err(|e| format!("hctl: {e}"))?;
+        hctl.load().map_err(|e| format!("hctl: {e}"))?;
+        for s in &routing {
+            if let Setting::Switch(name, on) = *s {
+                let found = hctl.elem_iter().find(|e| e.get_id().ok().and_then(|id| id.get_name().ok().map(|n| n == name)) == Some(true));
+                let Some(elem) = found else { return Err(format!("no control {name}")) };
+                let mut val = elem.read().map_err(|e| format!("{name}: {e}"))?;
+                val.set_boolean(0, on);
+                elem.write(&val).map_err(|e| format!("{name}: {e}"))?;
+            }
+        }
+        Ok(())
+    }
+
     /// Its ALSA device name.
     pub fn hw(&self) -> String {
         format!("hw:CARD={}", self.id)
     }
 }
 
-/// The RK817 routes its DAC to the headphone outputs by default; point it at what feeds this
-/// board's speaker.
-fn set_mux(se: &alsa::mixer::Selem, name: &str, card: &Card) {
-    if se.is_enumerated() && name == "Playback Mux" {
-        let item = se.iter_enum().ok().and_then(|items| items.flatten().position(|i| i == card.mux_item));
-        if let Some(idx) = item {
+/// The RK817 routes its DAC to the headphone outputs by default; `Card::routing` says where to
+/// point it.
+fn set_mux(se: &alsa::mixer::Selem, item: &str) {
+    if se.is_enumerated() && se.get_id().get_name().ok() == Some("Playback Mux") {
+        let idx = se.iter_enum().ok().and_then(|items| items.flatten().position(|i| i == item));
+        if let Some(idx) = idx {
             let _ = se.set_enum_item(SelemChannelId::mono(), idx as u32);
         }
     }
+}
+
+/// Unmutes the playback controls and sets the routing for the jack's state, before the player
+/// starts (so headphones never get a speaker blip). Leaves the volume to the system keys.
+pub fn prepare(headphones: bool) -> Result<(), String> {
+    let card = Card::detect();
+    let mixer = Mixer::new(&card.hw(), false).map_err(|e| format!("mixer: {e}"))?;
+    for elem in mixer.iter() {
+        let Some(se) = alsa::mixer::Selem::new(elem) else { continue };
+        if se.has_playback_switch() {
+            let _ = se.set_playback_switch_all(1);
+        }
+    }
+    drop(mixer);
+    card.route(headphones)
 }
 
 pub struct Speaker {
@@ -83,9 +151,10 @@ impl Speaker {
                 let (lo, hi) = se.get_playback_volume_range();
                 let _ = se.set_playback_volume_all(lo + (hi - lo) * 8 / 10);
             }
-            set_mux(&se, &name, &card);
             controls.push(name);
         }
+        drop(mixer);
+        let _ = card.route(crate::jack::headphones_in());
         Ok(Speaker { controls })
     }
 
@@ -132,5 +201,15 @@ mod tests {
         assert_eq!(pick_card(&ext).hw(), "hw:CARD=rk817ext");
         assert_eq!(pick_card(&["rk817int".to_string()]).mux_item, "SPK");
         assert_eq!(pick_card(&[]).id, "rk817int");
+    }
+
+    #[test]
+    fn routing_follows_the_jack() {
+        let int = pick_card(&["rk817int".to_string()]);
+        assert_eq!(int.routing(false), [Setting::Mux("SPK")]);
+        assert_eq!(int.routing(true), [Setting::Mux("HP")]);
+        let ext = pick_card(&["rk817ext".to_string()]);
+        assert_eq!(ext.routing(false), [Setting::Mux("HP"), Setting::Switch("Internal Speakers Switch", true)]);
+        assert_eq!(ext.routing(true), [Setting::Mux("HP"), Setting::Switch("Internal Speakers Switch", false)]);
     }
 }

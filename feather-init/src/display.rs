@@ -203,6 +203,19 @@ impl Screen {
         s
     }
 
+    /// Like `open`, but the woken display stays available to the player afterwards: the screen
+    /// shares it (a dup of the same open file, so the DRM master stays) instead of taking it.
+    /// For the charge screen shown before a game starts.
+    pub fn open_shared() -> Result<Screen, String> {
+        let dup = WOKEN.lock().unwrap().as_ref().and_then(|f| f.try_clone().ok());
+        let s = match dup.map(|f| Self::setup(Card(f))) {
+            Some(Ok(s)) => Ok(s),
+            _ => Self::open_card(),
+        };
+        crate::system::light_screens();
+        s
+    }
+
     fn open_dark() -> Result<Screen, String> {
         if let Some(f) = take_woken() {
             if let Ok(s) = Self::setup(Card(f)) {
