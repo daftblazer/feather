@@ -117,12 +117,15 @@ std::string stem_of(const std::string& path) {
   return dot == std::string::npos ? base : base.substr(0, dot);
 }
 
-// The display, sound and input, opened off the main thread while the ROM loads.
+// The display and input, opened off the main thread while the ROM loads; then the sound, on its
+// own thread while the game starts (opening it powers the codec and the speaker amps up, ~0.15 s
+// of fixed delays on the RG DS, which the first frame need not wait for).
 struct Io {
   feather::Kms kms;
   feather::Audio audio;
   feather::Input input;
   std::string audio_error;
+  double audio_rate = 0;
 };
 
 std::string open_io(Io& io, feather::FlipReport& flips) {
@@ -132,8 +135,7 @@ std::string open_io(Io& io, feather::FlipReport& flips) {
   // The game runs one DS frame per top-panel vblank, so the sound arrives at the DS rate scaled by
   // refresh / 59.8261 Hz; that is the nominal rate and the rate control only learns the clocks' drift.
   const double ds_fps = static_cast<double>(ds::ARM9_CLOCK_HZ) / static_cast<double>(ds::CYCLES_PER_FRAME);
-  const double in_rate = static_cast<double>(ds::ARM9_CLOCK_HZ) / 2048.0 * io.kms.refresh_hz() / ds_fps;
-  io.audio_error = io.audio.open(in_rate, load_trim());
+  io.audio_rate = static_cast<double>(ds::ARM9_CLOCK_HZ) / 2048.0 * io.kms.refresh_hz() / ds_fps;
   return {};
 }
 
@@ -168,7 +170,18 @@ int main(int argc, char** argv) {
   std::future<std::string> io_ready;
   if (!args.no_io) io_ready = std::async(std::launch::async, [&] { return open_io(io, flips); });
 
+  // Each start-up step's cost, for the log (the time to the first frame is the sum).
+  double step_at = feather::since_power_on();
+  std::string steps;
+  auto step = [&](const char* name) {
+    const double now = feather::since_power_on();
+    char b[48];
+    std::snprintf(b, sizeof b, "%s%s %.0f ms", steps.empty() ? "" : ", ", name, (now - step_at) * 1000.0);
+    steps += b;
+    step_at = now;
+  };
   auto nds = std::make_unique<ds::NDS>();
+  step("core");
   {
     const std::string b9 = args.bios_dir + "/bios9.bin", b7 = args.bios_dir + "/bios7.bin", fw = args.bios_dir + "/firmware.bin";
     std::string err;
@@ -179,14 +192,18 @@ int main(int argc, char** argv) {
     nds->set_wifi_mac_suffix(kWifiMacSuffix);
     if (!nds->bios_native) std::fprintf(stderr, "feather-ds: no BIOS dumps in %s: built-in FreeBIOS, direct boot\n", args.bios_dir.c_str());
   }
+  step("bios");
   nds->reset();
+  step("reset");
   nds->io.start_rtc_clock();  // the host's clock, as DSperate does (after reset(), which clears the RTC)
   if (!nds->load_rom(args.rom)) {
     if (io_ready.valid()) io_ready.wait();
     return fail("cannot read " + args.rom + (nds->rom_error.empty() ? "" : ": " + nds->rom_error));
   }
+  step("rom");
   nds->gpu3d.renderer().set_aa(false);
   nds->setup_direct_boot();
+  step("boot");
 
   const std::string sav = feather::sav_path_for(args.rom);
   {
@@ -202,6 +219,7 @@ int main(int argc, char** argv) {
         break;
     }
   }
+  step("save");
 #if DSPERATE_JIT
   if (!ds::jit::attach(*nds, true, true)) return fail("the recompiler could not start");
 #endif
@@ -217,14 +235,17 @@ int main(int argc, char** argv) {
     rom_ahead.start(nds->cart->source(), ds::sdl::RomReadAhead::load(rom_record), kRomAheadCap);
   }
 
+  step("jit");
   if (io_ready.valid()) {
     const std::string e = io_ready.get();
+    step("wait for display");
     if (!e.empty()) { rom_ahead.stop(); return fail(e); }
-    if (!io.audio.is_open()) std::fprintf(stderr, "feather-ds: no sound: %s\n", io.audio_error.c_str());
     if (io.input.devices() == 0) std::fprintf(stderr, "feather-ds: no input devices\n");
   }
 
   const feather::PanelScale scale;
+  step("scaler");
+  std::fprintf(stderr, "feather-ds: start-up %s\n", steps.c_str());
   ds::sdl::RtBudget rt_budget;
   startup_off_rt.reset();  // back to the real-time class, with a nap, where emulation begins
   if (!args.no_io) {
@@ -250,7 +271,19 @@ int main(int argc, char** argv) {
   feather::SaveTimer save_timer;
   int16_t audio_buf[2048 * 2];
   uint64_t frames = 0, checksum = 1469598103934665603ull, last_shown = 0, distinct = 0;
-  double stats_at = feather::since_power_on(), play_start = stats_at, kept_trim = io.audio.trim();
+  double stats_at = feather::since_power_on(), play_start = stats_at, kept_trim = load_trim();
+  // The sound, opening on its own thread; the game's sound is dropped until it is open.
+  std::future<void> audio_ready;
+  if (!args.no_io) audio_ready = std::async(std::launch::async, [&] { io.audio_error = io.audio.open(io.audio_rate, load_trim()); });
+  auto audio_on = [&] {
+    if (audio_ready.valid()) {
+      if (audio_ready.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return false;
+      audio_ready.get();
+      if (io.audio.is_open()) std::fprintf(stderr, "feather-ds: sound on at %.3fs since power-on\n", feather::since_power_on());
+      else std::fprintf(stderr, "feather-ds: no sound: %s\n", io.audio_error.c_str());
+    }
+    return io.audio.is_open();
+  };
   double worst_ms = 0;
   while (!g_stop && (args.frames == 0 || static_cast<long>(frames) < args.frames)) {
     if (frames == 120 && !args.no_io) ds::place_foreign_threads();  // threads started lazily
@@ -274,7 +307,7 @@ int main(int argc, char** argv) {
     }
     // The sound this frame made.
     size_t n;
-    if (io.audio.is_open()) {
+    if (audio_on()) {
       while ((n = nds->spu.take(audio_buf, 2048)) != 0) io.audio.push(audio_buf, n);
     } else if (dump) {
       while ((n = nds->spu.take(audio_buf, 2048)) != 0) std::fwrite(audio_buf, 4, n, dump);
@@ -302,7 +335,7 @@ int main(int argc, char** argv) {
       const double now = feather::since_power_on();
       stats_at = now;
       std::string audio = "no audio";
-      if (io.audio.is_open()) {
+      if (audio_on()) {
         const feather::AudioStats s = io.audio.take_stats();
         const double trim = io.audio.trim();
         if (now - play_start >= kTrimSettleSecs && std::abs(trim - kept_trim) > kTrimKeepDelta) {
@@ -323,6 +356,7 @@ int main(int argc, char** argv) {
   if (nds->cart && nds->cart->sram_dirty()) write_save();
   rom_ahead.stop();
   if (!rom_record.empty() && nds->cart) ds::sdl::RomReadAhead::save(nds->cart->source(), rom_record, kRomAheadCap);
+  if (audio_ready.valid()) audio_ready.wait();
   io.audio.close();
   if (args.no_io) std::printf("frames %llu checksum %016llx distinct %llu\n", static_cast<unsigned long long>(frames), static_cast<unsigned long long>(checksum), static_cast<unsigned long long>(distinct));
   std::fflush(stdout);

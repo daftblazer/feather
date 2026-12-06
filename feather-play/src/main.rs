@@ -168,7 +168,11 @@ fn play(core: &mut Core, av: &libretro::AvInfo, save: &mut Option<save::SaveFile
     // that rate as nominal and DRC is left with only the clocks' drift.
     let audio_rate = av.sample_rate * refresh / av.fps;
     let mut kept_trim = load_trim();
-    let mut sound = audio::Audio::open(audio_rate, kept_trim).map_err(|e| eprintln!("feather-play: no sound: {e}")).ok();
+    // Opening the sound powers the codec and the speaker amps up (~0.15 s of fixed delays on the
+    // RG DS): on its own thread, so the first frame does not wait. The game's sound is dropped
+    // until it is open.
+    let mut opening = Some(std::thread::spawn(move || audio::Audio::open(audio_rate, kept_trim)));
+    let mut sound: Option<audio::Audio> = None;
     eprintln!("feather-play: panel {refresh:.3} Hz, core {:.3} fps, audio {:.0} Hz", av.fps, av.sample_rate);
     // The display sets the pace: one retro_run per vblank. Only when no flip is pending (a
     // duplicate frame) does the clock stand in.
@@ -201,6 +205,16 @@ fn play(core: &mut Core, av: &libretro::AvInfo, save: &mut Option<save::SaveFile
         run_sum += ran;
         run_max = run_max.max(ran);
         libretro::take_audio(&mut samples);
+        if opening.as_ref().is_some_and(|t| t.is_finished()) {
+            match opening.take().unwrap().join() {
+                Ok(Ok(a)) => {
+                    eprintln!("feather-play: sound on at {:.2}s since power-on", since_power_on());
+                    sound = Some(a);
+                }
+                Ok(Err(e)) => eprintln!("feather-play: no sound: {e}"),
+                Err(_) => eprintln!("feather-play: no sound: the opening thread panicked"),
+            }
+        }
         if let Some(s) = sound.as_mut() {
             s.push(&samples);
         }
