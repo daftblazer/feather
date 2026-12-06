@@ -42,6 +42,10 @@ pub fn wake() {
     let Ok(f) = OpenOptions::new().read(true).write(true).open("/dev/dri/card0") else { return };
     let Ok(dup) = f.try_clone() else { return };
     *WOKEN.lock().unwrap() = Some(f);
+    // Enabling the panel switches its backlight on, so the level goes to 0 first (a PWM backlight
+    // at 0 is dark even when on) and comes back once the backlight is switched off again: nothing
+    // lights up until the player shows a frame (an early version flickered the top screen).
+    let levels = hold_dark();
     // The same DRM file through a second descriptor, closed once the panel is on.
     let t = std::thread::spawn(move || {
         let _ = Screen::setup(Card(dup));
@@ -49,19 +53,42 @@ pub fn wake() {
         for n in &lit {
             set_bl_power(n, false);
         }
+        restore_levels(&levels);
         lit
     });
     *WAKING.lock().unwrap() = Some(t);
 }
 
+/// Each backlight's level, then every level set to 0.
+fn hold_dark() -> Vec<(String, String)> {
+    let levels: Vec<(String, String)> = backlight_names()
+        .into_iter()
+        .filter_map(|n| std::fs::read_to_string(format!("{BACKLIGHTS}/{n}/brightness")).ok().map(|l| (n, l.trim().to_string())))
+        .collect();
+    for (n, _) in &levels {
+        let _ = std::fs::write(format!("{BACKLIGHTS}/{n}/brightness"), "0");
+    }
+    levels
+}
+
+fn restore_levels(levels: &[(String, String)]) {
+    for (n, l) in levels {
+        let _ = std::fs::write(format!("{BACKLIGHTS}/{n}/brightness"), l);
+    }
+}
+
 /// The backlights wake() switched off, comma-separated (for the player's FEATHER_BACKLIGHTS),
-/// once the panel power-up has finished.
+/// once the panel power-up has finished. Waits for it; anything that sets a backlight level
+/// calls this first, so it cannot light the screen in the middle of the power-up.
 pub fn dark_backlights() -> String {
-    if let Some(t) = WAKING.lock().unwrap().take() {
+    // Held across the join: a second caller waits for the result instead of reading it early.
+    let mut waking = WAKING.lock().unwrap();
+    if let Some(t) = waking.take() {
         if let Ok(v) = t.join() {
             *DARK.lock().unwrap() = v;
         }
     }
+    drop(waking);
     DARK.lock().unwrap().join(",")
 }
 

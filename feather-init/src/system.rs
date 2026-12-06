@@ -284,6 +284,8 @@ pub fn start() {
     let _ = std::thread::Builder::new().name("syskeys".into()).spawn(move || {
         // Off the boot path: opening the mixer takes ~40 ms, and the game needs neither yet.
         apply_volume(settings.volume);
+        // Not while wake() powers the panel up with the level held at 0.
+        let _ = crate::display::dark_backlights();
         apply_brightness(settings.brightness);
         // Own descriptors: the player reads the same devices (not exclusively) at the same time.
         let mut pads = Inputs::open();
