@@ -248,6 +248,9 @@ int main(int argc, char** argv) {
   };
 
   FILE* dump = args.dump_audio.empty() ? nullptr : std::fopen(args.dump_audio.c_str(), "wb");
+  constexpr int kPictureRun = 3;  // frames without the start-up white before the screens light
+  int picture_run = 0;
+  uint64_t first_picture = 0;
   uint32_t* top_px = nullptr;     // this frame's panel buffers
   uint32_t* bottom_px = nullptr;
   feather::SaveTimer save_timer;
@@ -275,13 +278,22 @@ int main(int argc, char** argv) {
     nds->run_frame();
     if (!args.no_io) {
       // Dark through the game's start-up white (start_blank.h); 10 s at most, whatever it shows.
-      if (!io.kms.has_content() &&
-          (!feather::start_blank(top_px, io.kms.top().pitch_px(), feather::kPanelW, feather::kPanelH) ||
-           !feather::start_blank(bottom_px, io.kms.bottom().pitch_px(), feather::kPanelW, feather::kPanelH) ||
-           feather::since_power_on() - play_start > 10.0)) {
-        io.kms.content_ready();
-        std::fprintf(stderr, "feather-ds: first picture at frame %llu, %.3fs since power-on\n",
-                     static_cast<unsigned long long>(frames + 1), feather::since_power_on());
+      // Lit only after kPictureRun frames in a row without it: the core scales on a worker, and a
+      // single check let one partly white frame through on the device (user, 2026-12-06).
+      if (!io.kms.has_content()) {
+        const bool blank = feather::start_blank(top_px, io.kms.top().pitch_px(), feather::kPanelW, feather::kPanelH) &&
+                           feather::start_blank(bottom_px, io.kms.bottom().pitch_px(), feather::kPanelW, feather::kPanelH);
+        if (blank) {
+          picture_run = 0;
+        } else if (picture_run++ == 0) {
+          first_picture = frames + 1;
+        }
+        if (picture_run >= kPictureRun || feather::since_power_on() - play_start > 10.0) {
+          io.kms.content_ready();
+          std::fprintf(stderr, "feather-ds: first picture at frame %llu, lit from frame %llu, %.3fs since power-on\n",
+                       static_cast<unsigned long long>(first_picture), static_cast<unsigned long long>(frames + 1),
+                       feather::since_power_on());
+        }
       }
       io.kms.top().end();
       io.kms.bottom().end();
