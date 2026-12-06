@@ -3,14 +3,15 @@ Subject: [PATCH] arm: dts: rk3568-anbernic-rg-ds: SPL boots from the SD slot bef
 ---
 --- a/arch/arm/dts/rk3568-anbernic-rg-ds-u-boot.dtsi
 +++ b/arch/arm/dts/rk3568-anbernic-rg-ds-u-boot.dtsi
-@@ -39,3 +39,13 @@
+@@ -39,3 +39,14 @@
  &vccio_sd {
  	bootph-pre-ram;
  };
 +
 +/*
 + * Feather: the SD slot first, then the eMMC. The generic order ("same-as-spl" first) would pick
-+ * the eMMC whenever SPL itself came from there, so a card could never override it.
++ * the eMMC whenever SPL itself came from there, so a card could never override it. The SD slot is
++ * only tried while the logo button is held (board_spl_skip_boot_node, patch 0003).
 + */
 +/ {
 +	chosen {

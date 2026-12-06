@@ -113,10 +113,12 @@ This builds into `build/rg-ds/images/`:
 
 - `emmc.img`: the system for the internal eMMC. It replaces Android, and there is no SD-card
   install: write it from maskrom (USB) mode with `rkdeveloptool`, whole disk from sector 0.
-  SPL boots a card in the SD slot first if that holds a U-Boot FIT at 8 MiB (a ROCKNIX card, or
-  `devcard.img`), and otherwise the eMMC.
+  Holding the front button with the Anbernic logo at power-on makes SPL boot the card in the SD
+  slot instead, if that holds a U-Boot FIT at 8 MiB (a ROCKNIX card); otherwise SPL goes straight
+  to the eMMC (the slot holds the cartridge, so trying it at every boot would cost time).
 - `devcard.img`: an SD card for bring-up while Android is still on the eMMC. Anbernic's loader
-  loads U-Boot from it, which starts Feather with a device tree that hides the eMMC.
+  loads U-Boot from it, which starts Feather with a device tree that hides the eMMC. Does not
+  boot yet: Anbernic's loader with this U-Boot hangs before Linux (black screens).
 - `usb-loader.bin`: `rkdeveloptool db usb-loader.bin` runs Feather's SPL from RAM over USB without
   touching the eMMC (its payload is U-Boot proper, not the falcon kernel FIT).
 

@@ -1,0 +1,85 @@
+From: Feather
+Subject: [PATCH] rg-ds: SPL boots the SD card only while the logo button is held
+
+The SD slot is the cartridge slot: trying it first would cost a card init and a read at every
+boot. A weak board hook lets the board drop a boot-order device at run time.
+---
+--- a/arch/arm/mach-rockchip/spl-boot-order.c
++++ b/arch/arm/mach-rockchip/spl-boot-order.c
+@@ -100,6 +100,15 @@
+ 	return NULL;
+ }
+ 
++/*
++ * A board can leave a device of u-boot,spl-boot-order out at boot time (e.g. only while a button
++ * is held).
++ */
++__weak bool board_spl_skip_boot_node(const void *blob, int node)
++{
++	return false;
++}
++
+ void board_boot_order(u32 *spl_boot_list)
+ {
+ 	int idx = 0;
+@@ -155,6 +164,9 @@
+ 			continue;
+ 		}
+ 
++		if (board_spl_skip_boot_node(blob, node))
++			continue;
++
+ 		/* Try to map this back onto SPL boot devices */
+ 		boot_device = spl_node_to_boot_device(node);
+ 		if (boot_device < 0) {
+--- a/board/anbernic/rg-ds_rk3568/rg-ds-rk3568.c
++++ b/board/anbernic/rg-ds_rk3568/rg-ds-rk3568.c
+@@ -7,6 +7,7 @@
+  */
+ 
+ #include <linux/bitops.h>
++#include <linux/libfdt.h>
+ #include <asm/io.h>
+ #include <asm/arch-rockchip/boot_mode.h>
+ 
+@@ -18,6 +19,14 @@
+ #define GPIO_EXT_PORT		0x70
+ /* gpio-keys-volume in the device tree: vol-down-key is GPIO3_A2, active low */
+ #define VOL_DOWN_PIN		2
++/*
++ * The front button with the Anbernic logo: GPIO2_D1, active low ("button-menu", KEY_HOME, in the
++ * mainline device tree; ROCKNIX calls it F). Held at power-on it lets SPL boot the SD card.
++ */
++#define GRF_GPIO2D_P		(GRF_BASE + 0x80 + 1 * 0x10 + 3 * 4)
++#define GPIO2_BASE		0xfe750000
++#define GPIO_SWPORT_DDR_H	0x0c
++#define LOGO_PIN		25	/* D1: (3 * 8) + 1 */
+ 
+ #define PMUGRF_OS_REG0		0xfdc20200
+ #define CRU_GLB_SRST_FST	0xfdd200d4
+@@ -51,3 +60,25 @@
+ 	for (;;)
+ 		;
+ }
++
++/*
++ * The SD slot holds the cartridge almost always, so trying it first would cost a card
++ * initialisation and a read on every boot. SPL skips it unless the logo button is held, and then
++ * boots a FIT from the card (ROCKNIX, a Feather recovery card); without one it falls back to the
++ * eMMC as usual.
++ */
++bool board_spl_skip_boot_node(const void *blob, int node)
++{
++	int i;
++
++	if (node != fdt_path_offset(blob, "/mmc@fe2b0000"))
++		return false;
++
++	writel(0x3 << ((LOGO_PIN - 24) * 2 + 16) | 0x1 << ((LOGO_PIN - 24) * 2), GRF_GPIO2D_P);
++	writel(BIT(LOGO_PIN - 16 + 16), GPIO2_BASE + GPIO_SWPORT_DDR_H);
++	for (i = 0; i < 256; i++) {
++		if (readl(GPIO2_BASE + GPIO_EXT_PORT) & BIT(LOGO_PIN))
++			return true;
++	}
++	return false;
++}
