@@ -157,6 +157,10 @@ pub struct Drc {
 }
 
 impl Drc {
+    pub fn with_trim(trim: f64) -> Drc {
+        Drc { trim: if trim.is_finite() { trim.clamp(-MAX_TRIM, MAX_TRIM) } else { 0.0 } }
+    }
+
     pub fn step(&mut self, nominal: f64, fill: usize, target: usize, capacity: usize) -> f64 {
         let err = ((fill as f64 - target as f64) / (capacity as f64 / 2.0)).clamp(-1.0, 1.0);
         self.trim = (self.trim + err * TRIM_GAIN).clamp(-MAX_TRIM, MAX_TRIM);
@@ -296,7 +300,8 @@ fn drain_loop(pcm: PCM, period: usize, ring: Arc<Mutex<Ring>>, stop: Arc<AtomicB
 
 impl Audio {
     /// `rate` is the core's sample rate.
-    pub fn open(rate: f64) -> Result<Audio, String> {
+    /// `trim`: the rate trim learned on an earlier run (see `Drc`), so the start has no pops.
+    pub fn open(rate: f64, trim: f64) -> Result<Audio, String> {
         set_mixer()?;
         let (pcm, period) = open_pcm()?;
         let ring = Arc::new(Mutex::new(Ring::new(RING_FRAMES)));
@@ -309,7 +314,12 @@ impl Audio {
                 .map_err(|e| e.to_string())?
         };
         let nominal = rate / OUT_RATE as f64;
-        Ok(Audio { ring, stop, thread: Some(thread), resampler: Resampler::new(), nominal, drc: Drc::default(), scratch: Vec::new(), step: nominal })
+        Ok(Audio { ring, stop, thread: Some(thread), resampler: Resampler::new(), nominal, drc: Drc::with_trim(trim), scratch: Vec::new(), step: nominal })
+    }
+
+    /// The learned rate trim, to keep for the next run.
+    pub fn trim(&self) -> f64 {
+        self.drc.trim
     }
 
     /// Resamples interleaved stereo samples from the core and queues them. Never blocks; what
@@ -363,6 +373,8 @@ mod tests {
             d.step(n, 0, 1920, 3840);
         }
         assert_eq!(d.trim, -MAX_TRIM);
+        assert_eq!(Drc::with_trim(1.0).trim, MAX_TRIM);
+        assert_eq!(Drc::with_trim(f64::NAN).trim, 0.0);
     }
 
     /// The RG DS case: the codec drains ~0.85% faster than the nominal ratio feeds it. The

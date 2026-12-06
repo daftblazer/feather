@@ -142,6 +142,23 @@ fn play_clock() {
 
 /// Seconds between the statistics lines in the log.
 const STATS_SECS: f64 = 10.0;
+/// The audio rate trim this device's clocks need (learned by DRC), kept on the settings partition
+/// so the next game starts without the pops of relearning it. Device-specific, not game-specific.
+const TRIM_FILE: &str = "/data/audio-trim";
+/// Kept once it has settled (after this long), and again when it moves by more than `TRIM_KEEP_DELTA`.
+const TRIM_SETTLE_SECS: f64 = 60.0;
+const TRIM_KEEP_DELTA: f64 = 0.0005;
+
+fn load_trim() -> f64 {
+    std::fs::read_to_string(TRIM_FILE).ok().and_then(|s| s.trim().parse().ok()).unwrap_or(0.0)
+}
+
+fn keep_trim(trim: f64) {
+    let tmp = format!("{TRIM_FILE}.tmp");
+    if std::fs::write(&tmp, format!("{trim:.6}\n")).is_ok() {
+        let _ = std::fs::rename(&tmp, TRIM_FILE);
+    }
+}
 
 fn play(core: &mut Core, av: &libretro::AvInfo, save: &mut Option<save::SaveFile>, mut video: kms::Kms) -> Result<(), String> {
     let mut pads = input::Inputs::open();
@@ -150,12 +167,14 @@ fn play(core: &mut Core, av: &libretro::AvInfo, save: &mut Option<save::SaveFile
     // its audio that much faster (GB: 60.024 / 59.728 = +0.5 %, as much as DRC can move). Feed
     // that rate as nominal and DRC is left with only the clocks' drift.
     let audio_rate = av.sample_rate * refresh / av.fps;
-    let mut sound = audio::Audio::open(audio_rate).map_err(|e| eprintln!("feather-play: no sound: {e}")).ok();
+    let mut kept_trim = load_trim();
+    let mut sound = audio::Audio::open(audio_rate, kept_trim).map_err(|e| eprintln!("feather-play: no sound: {e}")).ok();
     eprintln!("feather-play: panel {refresh:.3} Hz, core {:.3} fps, audio {:.0} Hz", av.fps, av.sample_rate);
     // The display sets the pace: one retro_run per vblank. Only when no flip is pending (a
     // duplicate frame) does the clock stand in.
     let period = Duration::from_secs_f64(1.0 / refresh);
     let mut next = Instant::now();
+    let play_started = next;
     let (mut frames, mut worst) = (0u64, Duration::ZERO);
     play_clock();
     // For the log: the core's and the display path's time per frame, frames over budget.
@@ -210,7 +229,19 @@ fn play(core: &mut Core, av: &libretro::AvInfo, save: &mut Option<save::SaveFile
             let audio = match sound.as_mut() {
                 Some(s) => {
                     let a = s.take_stats();
-                    format!("underruns {}, ring {}..{} frames, drc {:+.3}%", a.underruns, a.min_fill, a.max_fill, (s.step / (audio_rate / 48_000.0) - 1.0) * 100.0)
+                    let trim = s.trim();
+                    if play_started.elapsed().as_secs_f64() >= TRIM_SETTLE_SECS && (trim - kept_trim).abs() > TRIM_KEEP_DELTA {
+                        keep_trim(trim);
+                        kept_trim = trim;
+                    }
+                    format!(
+                        "underruns {}, ring {}..{} frames, drc {:+.3}% (trim {:+.3}%)",
+                        a.underruns,
+                        a.min_fill,
+                        a.max_fill,
+                        (s.step / (audio_rate / 48_000.0) - 1.0) * 100.0,
+                        trim * 100.0
+                    )
                 }
                 None => "no audio".into(),
             };
