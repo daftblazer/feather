@@ -2,7 +2,7 @@
 
 Feather is a tiny OS for retro handhelds that boots straight into one game. There's no menu
 and no game list: the game goes on an SD card that works like a cartridge. To play something
-else, swap the card.
+else, swap the card. [Why Feather works this way](PHILOSOPHY.md)
 
 It runs on two devices:
 
