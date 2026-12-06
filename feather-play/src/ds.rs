@@ -98,6 +98,8 @@ fn play(core: &DsCore, mut kms: Kms, mut pads: Inputs, file: SaveFile) -> Result
     let mut sound = sound::Sound::start(ds_rate * kms.refresh_hz() / ds_fps, kms.refresh_hz());
     let mut stats = FrameStats::new();
     let mut timer = SaveTimer::default();
+    let mut motor = crate::rumble::Rumble::open();
+    let mut pulse = crate::rumble::Pulse::new(core.rumble_events());
     let mut samples = Vec::new();
     while !crate::STOP.load(Ordering::Relaxed) {
         let t0 = Instant::now();
@@ -135,12 +137,18 @@ fn play(core: &DsCore, mut kms: Kms, mut pads: Inputs, file: SaveFile) -> Result
             None => core.drop_audio(),
         }
         core.nap();
+        if let Some(m) = motor.as_mut() {
+            m.set(pulse.strength(core.rumble_events(), Instant::now()));
+        }
         if timer.on_frame(core.sram_dirty(), core.sram_writes()) {
             timer.written(write_save(core, &file));
         }
         let took = t0.elapsed();
         stats.frame(ran, shown + t1.elapsed(), took, false);
         stats.report(|| sound.stats_line());
+    }
+    if let Some(m) = motor.as_mut() {
+        m.set(0);
     }
     // The panels are left as they are: nothing is shown after the game, and the process ends now.
     std::mem::forget(kms);

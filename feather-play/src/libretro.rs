@@ -10,6 +10,7 @@ const ENV_GET_CAN_DUPE: c_uint = 3;
 const ENV_GET_SYSTEM_DIRECTORY: c_uint = 9;
 const ENV_SET_PIXEL_FORMAT: c_uint = 10;
 const ENV_GET_VARIABLE: c_uint = 15;
+const ENV_GET_RUMBLE_INTERFACE: c_uint = 23;
 const ENV_GET_LOG_INTERFACE: c_uint = 27;
 const ENV_GET_SAVE_DIRECTORY: c_uint = 31;
 /// Where the cores look for their boot ROMs (gb_bios.bin, gbc_bios.bin, gba_bios.bin); the
@@ -107,6 +108,8 @@ struct Shared {
     audio: Vec<i16>,
     pad: u32,
     dir: CString,
+    /// The motor strengths the core last set: weak, strong.
+    rumble: [u16; 2],
 }
 
 thread_local! {
@@ -119,12 +122,21 @@ thread_local! {
         audio: Vec::new(),
         pad: 0,
         dir: CString::default(),
+        rumble: [0; 2],
     });
 }
 
 /// Which buttons are held, as a bit per libretro joypad id.
 pub fn set_pad(mask: u32) {
     SHARED.with(|s| s.borrow_mut().pad = mask);
+}
+
+/// The vibration strength the core asks for now (its weak and strong motors combined).
+pub fn rumble_strength() -> u16 {
+    SHARED.with(|s| {
+        let [weak, strong] = s.borrow().rumble;
+        crate::rumble::combine(weak, strong)
+    })
 }
 
 /// Moves the audio produced since the last call into `out`.
@@ -169,12 +181,28 @@ unsafe extern "C" fn environment(cmd: c_uint, data: *mut c_void) -> bool {
             unsafe { *(data as *mut bool) = true };
             true
         }
+        ENV_GET_RUMBLE_INTERFACE => {
+            unsafe { *(data as *mut RumbleCallback) = set_rumble_state };
+            true
+        }
         ENV_GET_LOG_INTERFACE => {
             unsafe { *(data as *mut LogCallback) = log_printf };
             true
         }
         _ => false,
     }
+}
+
+/// retro_rumble_interface: the one function the core calls to run a motor.
+type RumbleCallback = unsafe extern "C" fn(c_uint, c_uint, u16) -> bool;
+
+/// retro_set_rumble_state_t: `effect` is 0 for the weak motor, 1 for the strong one.
+unsafe extern "C" fn set_rumble_state(port: c_uint, effect: c_uint, strength: u16) -> bool {
+    if port != 0 || effect > 1 {
+        return false;
+    }
+    SHARED.with(|s| s.borrow_mut().rumble[effect as usize] = strength);
+    true
 }
 
 type LogCallback = unsafe extern "C" fn(c_int, *const c_char, usize, usize, usize, usize, usize, usize);

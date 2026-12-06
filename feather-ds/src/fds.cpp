@@ -162,6 +162,7 @@ int fds_open(const char* rom, const char* bios_dir, const uint8_t* save, size_t 
     std::fprintf(stderr, "feather-ds: save: %zu bytes%s\n", save_len, r.fitted ? "" : " (not the save chip's size)");
   }
   step("save");
+  nds.slot2 = std::make_unique<ds::slot2::RumblePak>();
 #if DSPERATE_JIT
   if (!ds::jit::attach(nds, true, true)) return fail(err, err_len, "the recompiler could not start");
 #endif
@@ -250,6 +251,10 @@ void fds_sram_clear(void) {
   if (!g.nds->cart) return;
   g.nds->cart->clear_sram_from_state();
   g.nds->cart->clear_sram_dirty();
+}
+
+uint32_t fds_rumble_events(void) {
+  return g.nds && g.nds->slot2 ? g.nds->slot2->rumble_events() : 0;
 }
 
 uint64_t fds_screens_hash(void) {

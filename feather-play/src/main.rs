@@ -15,6 +15,7 @@ mod input;
 mod kms;
 mod libretro;
 mod pixfmt;
+mod rumble;
 mod save;
 mod scale;
 mod sound;

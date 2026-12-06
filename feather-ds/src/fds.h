@@ -52,6 +52,11 @@ int fds_sram_dirty(void);
 uint32_t fds_sram_writes(void);
 void fds_sram_clear(void);
 
+// How many times the Rumble Pak's motor line has changed since the game started (the core
+// has the pak in slot 2 for every game; games without rumble never touch it). The player turns
+// each change into a short pulse of the vibration motor, as DSperate's own frontend does.
+uint32_t fds_rumble_events(void);
+
 // For tests without a display: a hash of both finished screens, and how many pixels are lit.
 uint64_t fds_screens_hash(void);
 uint32_t fds_screens_lit(void);

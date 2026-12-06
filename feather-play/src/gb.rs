@@ -80,6 +80,7 @@ impl Screen {
 
 fn play(core: &mut Core, av: &libretro::AvInfo, save: &mut Option<save::SaveFile>, mut video: Kms) -> Result<(), String> {
     let mut pads = input::Inputs::open();
+    let mut motor = crate::rumble::Rumble::open();
     let refresh = video.refresh_hz();
     // One retro_run per vblank runs the core at the panel's rate, not its own, so it also makes
     // its audio that much faster (GB: 60.024 / 59.728 = +0.5 %, as much as DRC can move). Feed
@@ -106,10 +107,13 @@ fn play(core: &mut Core, av: &libretro::AvInfo, save: &mut Option<save::SaveFile
         let t = Instant::now();
         if pads.poll() || crate::STOP.load(Ordering::Relaxed) {
             sync_save(core, save);
-            return Ok(());
+            return Ok(()); // the motor stops when `motor` drops
         }
         libretro::set_pad(pads.pad());
         core.run();
+        if let Some(m) = motor.as_mut() {
+            m.set(libretro::rumble_strength());
+        }
         let ran = t.elapsed();
         libretro::take_audio(&mut samples);
         if let Some(out) = sound.output() {

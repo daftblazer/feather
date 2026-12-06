@@ -35,6 +35,7 @@ pub struct DsCore {
     sram_dirty: unsafe extern "C" fn() -> c_int,
     sram_writes: unsafe extern "C" fn() -> u32,
     sram_clear: unsafe extern "C" fn(),
+    rumble_events: unsafe extern "C" fn() -> u32,
     screens_hash: unsafe extern "C" fn() -> u64,
     screens_lit: unsafe extern "C" fn() -> u32,
     close: unsafe extern "C" fn(),
@@ -66,6 +67,7 @@ impl DsCore {
                 sram_dirty: sym!("fds_sram_dirty"),
                 sram_writes: sym!("fds_sram_writes"),
                 sram_clear: sym!("fds_sram_clear"),
+                rumble_events: sym!("fds_rumble_events"),
                 screens_hash: sym!("fds_screens_hash"),
                 screens_lit: sym!("fds_screens_lit"),
                 close: sym!("fds_close"),
@@ -187,6 +189,12 @@ impl DsCore {
     pub fn sram_clear(&self) {
         // SAFETY: plain call.
         unsafe { (self.sram_clear)() }
+    }
+
+    /// How often the Rumble Pak's motor line has changed.
+    pub fn rumble_events(&self) -> u32 {
+        // SAFETY: plain call.
+        unsafe { (self.rumble_events)() }
     }
 
     /// A hash of both finished screens, for tests without a display.
