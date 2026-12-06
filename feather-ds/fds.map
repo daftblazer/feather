@@ -1,0 +1,5 @@
+/* Only the C interface of fds.h leaves the library. */
+{
+  global: fds_*;
+  local: *;
+};

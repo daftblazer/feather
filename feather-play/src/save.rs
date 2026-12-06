@@ -44,6 +44,29 @@ impl SaveFile {
         if ram == self.last.as_slice() || ram == self.loaded.as_slice() {
             return Ok(false);
         }
+        self.write(ram)?;
+        self.last = ram.to_vec();
+        Ok(true)
+    }
+
+    /// The file for a core that tracks its own changes (the DS): no comparison with earlier
+    /// copies, `write` always writes.
+    pub fn at(path: PathBuf) -> SaveFile {
+        SaveFile { path, last: Vec::new(), loaded: Vec::new() }
+    }
+
+    /// The save file's bytes: None when there is no file yet.
+    pub fn read(&self) -> std::io::Result<Option<Vec<u8>>> {
+        match fs::read(&self.path) {
+            Ok(d) => Ok(Some(d)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Writes `ram` crash-safely: temp file, fsync, rename, fsync of the folder, so a power cut
+    /// leaves either the old or the new save.
+    pub fn write(&self, ram: &[u8]) -> std::io::Result<()> {
         let tmp = self.path.with_extension("sav.tmp");
         let mut f = File::create(&tmp)?;
         f.write_all(ram)?;
@@ -52,8 +75,42 @@ impl SaveFile {
         if let Some(dir) = self.path.parent() {
             File::open(if dir.as_os_str().is_empty() { Path::new(".") } else { dir })?.sync_all()?;
         }
-        self.last = ram.to_vec();
-        Ok(true)
+        Ok(())
+    }
+}
+
+/// Decides when a DS save is written: once the game has not written its save chip for
+/// `QUIET_FRAMES` frames (about a second, as DSperate's own frontend waits).
+#[derive(Default)]
+pub struct SaveTimer {
+    frame: u64,
+    quiet_since: u64,
+    seen: u32,
+}
+
+impl SaveTimer {
+    pub const QUIET_FRAMES: u64 = 60;
+
+    /// Call once per frame with the chip's dirty flag and its write counter; true when to write now.
+    pub fn on_frame(&mut self, dirty: bool, writes: u32) -> bool {
+        self.frame += 1;
+        if !dirty {
+            self.seen = writes;
+            return false;
+        }
+        if writes != self.seen {
+            self.seen = writes;
+            self.quiet_since = self.frame;
+            return false;
+        }
+        self.frame - self.quiet_since >= Self::QUIET_FRAMES
+    }
+
+    /// Reports the result of a write asked for: a failure waits another quiet spell.
+    pub fn written(&mut self, ok: bool) {
+        if !ok {
+            self.quiet_since = self.frame;
+        }
     }
 }
 
@@ -133,6 +190,38 @@ mod tests {
         changed[0] = 1;
         assert!(s.sync(&changed).unwrap());
         assert_eq!(fs::read(&path).unwrap(), changed.to_vec());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn ds_save_is_written_after_a_quiet_spell() {
+        let mut t = SaveTimer::default();
+        for _ in 0..100 {
+            assert!(!t.on_frame(false, 0));
+        }
+        assert!(!t.on_frame(true, 1)); // the write frame
+        let waited = (1..1000).take_while(|_| !t.on_frame(true, 1)).count();
+        assert_eq!(waited, 59); // due on the 60th quiet frame
+        let mut u = SaveTimer::default();
+        for w in 1..=500 {
+            assert!(!u.on_frame(true, w)); // the game keeps writing
+        }
+        let n = (0..1000).take_while(|_| !u.on_frame(true, 500)).count();
+        assert_eq!(n, 59);
+        u.written(false); // a failed write waits another quiet spell
+        let m = (0..1000).take_while(|_| !u.on_frame(true, 500)).count();
+        assert_eq!(m, 59);
+    }
+
+    #[test]
+    fn ds_save_writes_atomically_and_reads_back() {
+        let dir = scratch("ds");
+        let f = SaveFile::at(dir.join("g.sav"));
+        assert_eq!(f.read().unwrap(), None);
+        f.write(b"first").unwrap();
+        f.write(b"second save").unwrap();
+        assert!(!dir.join("g.sav.tmp").exists());
+        assert_eq!(f.read().unwrap().unwrap(), b"second save");
         fs::remove_dir_all(dir).unwrap();
     }
 }

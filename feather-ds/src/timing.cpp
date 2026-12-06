@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "timing.h"
 
-#include <cstdio>
+#include <cstdint>
 #include <ctime>
 
 namespace feather {
@@ -25,23 +25,5 @@ double since_power_on() {
   return process_clock() - g_started;
 #endif
 }
-
-void FlipReport::note_flip() {
-  ++flips_;
-  if (flips_ != 1 && flips_ % kReportEvery != 0) return;
-  const double now = since_power_on();
-  if (flips_ == 1)
-    std::fprintf(stderr, "feather-ds: page flip 1 at %.3fs since power-on\n", now);
-  else
-    std::fprintf(stderr, "feather-ds: page flip %u at %.3fs, %.2f flips/s per panel since the last report\n", flips_, now,
-                 static_cast<double>(kReportEvery) / (now - last_));
-  last_ = now;
-}
-
-namespace {
-struct Start {
-  Start() { std::fprintf(stderr, "feather-ds: process start at %.3fs since power-on\n", since_power_on()); }
-} g_start;
-}  // namespace
 
 }  // namespace feather
