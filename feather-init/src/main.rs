@@ -9,6 +9,7 @@
 mod devlink;
 mod cart;
 mod display;
+mod panel_rate;
 mod input;
 mod sound;
 mod system;
@@ -116,6 +117,9 @@ fn play(rom: &str, core: &str) -> String {
         // same DRM file, so the player is master and its first commit needs no mode-set).
         // The screens are at level 0 (display::wake): the player sets these with its first frame.
         cmd.env("FEATHER_BACKLIGHTS", system::backlight_env());
+        if let Some(hz) = display::real_refresh_hz() {
+            cmd.env("FEATHER_REFRESH_HZ", format!("{hz:.6}"));
+        }
         let panel = display::take_woken();
         if let Some(f) = panel.as_ref() {
             use std::os::fd::AsRawFd;

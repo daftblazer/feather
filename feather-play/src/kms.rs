@@ -163,13 +163,21 @@ impl Kms {
             Layout::TopBottom => Self::pick_dual(&card, &res)?.to_vec(),
         };
         let mut panels = Vec::new();
-        for (conn, crtc, mode) in outputs {
-            panels.push(Panel::open(&card, &res, conn, crtc, mode)?);
+        let mut kept_woken_mode = false;
+        for (i, (conn, crtc, mode)) in outputs.into_iter().enumerate() {
+            // A panel feather-init already switched on keeps its mode (it may have tuned the
+            // blanking for the game rate, see feather-init's panel_rate): the same mode again is
+            // no mode-set, a different one would power-cycle the panel.
+            let woken = card.get_crtc(crtc).ok().and_then(|c| c.mode()).filter(|m| m.size() == mode.size());
+            kept_woken_mode |= i == 0 && woken.is_some();
+            panels.push(Panel::open(&card, &res, conn, crtc, woken.unwrap_or(mode))?);
         }
         let mode = panels[0].mode;
         let (_, _, htotal) = mode.hsync();
         let (_, _, vtotal) = mode.vsync();
-        let refresh_hz = mode.clock() as f64 * 1000.0 / (htotal as f64 * vtotal as f64).max(1.0);
+        // The mode's timings give the clock asked for; feather-init knows the real one for a tuned panel.
+        let told = std::env::var("FEATHER_REFRESH_HZ").ok().and_then(|v| v.parse::<f64>().ok()).filter(|_| kept_woken_mode);
+        let refresh_hz = told.unwrap_or(mode.clock() as f64 * 1000.0 / (htotal as f64 * vtotal as f64).max(1.0));
         let kms = Kms { card, panels, refresh_hz: if refresh_hz > 20.0 { refresh_hz } else { 60.0 }, lit: false };
         if layout == Layout::TopBottom {
             eprintln!(

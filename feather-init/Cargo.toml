@@ -7,5 +7,6 @@ license = "GPL-3.0-or-later"
 [dependencies]
 alsa = "0.12.1"
 drm = "0.15.0"
+drm-ffi = "0.9.1"
 font8x8 = "0.3.1"
 libc = "0.2.191"

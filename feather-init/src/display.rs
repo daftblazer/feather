@@ -30,6 +30,13 @@ pub struct Screen {
 /// The display wake() opened; handed out at once, while its own thread may still be switching
 /// the panel on (DRM serialises that with whatever the new owner does next).
 static WOKEN: std::sync::Mutex<Option<File>> = std::sync::Mutex::new(None);
+/// The rate the woken panels really refresh at, when panel_rate tuned their mode: the player
+/// gets it (FEATHER_REFRESH_HZ), since a mode's own timings show the clock asked for, not the real one.
+static REAL_HZ: std::sync::OnceLock<f64> = std::sync::OnceLock::new();
+
+pub fn real_refresh_hz() -> Option<f64> {
+    REAL_HZ.get().copied()
+}
 
 /// Opens the display and switches the top panel on (black) without waiting: its power-up delays
 /// then overlap the rest of the boot instead of the player's first mode-set. Every backlight
@@ -120,7 +127,11 @@ fn wake_outputs_atomic(card: &Card, top: bool) -> Result<(), String> {
 
 /// One output on, showing a black buffer (dumb buffers start zeroed), without waiting for it.
 fn commit_black(card: &Card, res: &drm::control::ResourceHandles, conn: &connector::Info, crtc: crtc::Handle) -> Result<(), String> {
-    let mode = conn.modes()[0];
+    let (mode, real_hz) = crate::panel_rate::tune(conn.modes()[0]);
+    if let Some(hz) = real_hz {
+        let _ = REAL_HZ.set(hz);
+        crate::log(&format!("feather-init: panel mode {}x{} total, {hz:.4} Hz", mode.hsync().2, mode.vsync().2));
+    }
     let (w, h) = mode.size();
     let buf = card
         .create_dumb_buffer((w as u32, h as u32), DrmFourcc::Xrgb8888, 32)
