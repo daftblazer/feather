@@ -166,8 +166,11 @@ int main(int argc, char** argv) {
   // until the first frame (rt_budget.h).
   std::optional<ds::sdl::OffRealtime> startup_off_rt(std::in_place);
 
-  // The ROM mapped first, before any other thread: mapping it while the display thread set up its
-  // buffers took 327 ms on the RG DS (2026-12-06), alone it should take next to nothing.
+  // The ROM mapped page by page as the game reads it. Preload Off (never Auto): Auto asks
+  // fstatfs whether the file is on a network filesystem, and on FAT the first statfs after mount
+  // counts the free clusters by reading the whole allocation table: 330 ms on a 16 GB card
+  // (RG DS, 2026-12-06). A cartridge is a local card.
+  ds::cart::RomSource::set_preload(ds::cart::RomSource::Preload::Off);
   const double map_at = feather::since_power_on();
   std::string map_err;
   std::unique_ptr<ds::cart::RomSource> rom_src = ds::cart::RomSource::map_file(args.rom, map_err);
