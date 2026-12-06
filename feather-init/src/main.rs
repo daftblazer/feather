@@ -106,7 +106,6 @@ fn play(rom: &str, core: &str) -> String {
     let started = Instant::now();
     let mut budget = cart::RestartBudget::new(MAX_RESTARTS, RESTART_WINDOW);
     // The speaker or the headphones before the first sound; a thread follows the plug from here.
-    jack::wait_ready();
     loop {
         if battery::cutoff_fired() {
             battery_shutdown();

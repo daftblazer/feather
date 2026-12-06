@@ -101,13 +101,12 @@ mod tests {
     }
 }
 
-static EARLY: std::sync::Mutex<Option<std::thread::JoinHandle<()>>> = std::sync::Mutex::new(None);
-
 /// `start` on a thread of its own from the beginning of the boot, so the mixer work overlaps the
 /// cartridge mount instead of delaying the game; the sound card may still be probing, so it is
-/// waited for (at most 2 s). `wait_ready` joins it before the player starts.
+/// waited for (at most 2 s). The player opens its sound ~0.6 s after this is done, so nothing
+/// waits for it.
 pub fn start_early() {
-    let h = std::thread::spawn(|| {
+    let _ = std::thread::spawn(|| {
         for _ in 0..200 {
             if !crate::sound::card_ids().is_empty() {
                 break;
@@ -116,13 +115,4 @@ pub fn start_early() {
         }
         start();
     });
-    *EARLY.lock().unwrap_or_else(|e| e.into_inner()) = Some(h);
-}
-
-/// Waits until the first routing is set (once; later calls return at once).
-pub fn wait_ready() {
-    let h = EARLY.lock().unwrap_or_else(|e| e.into_inner()).take();
-    if let Some(h) = h {
-        let _ = h.join();
-    }
 }

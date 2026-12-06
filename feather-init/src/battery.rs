@@ -35,6 +35,8 @@ pub struct Reading {
     pub microvolts: Option<u32>,
     /// A charger is online, or the battery says it is charging or full.
     pub charging: bool,
+    /// The battery is taking charge right now (status Charging, not Full): the amber LED.
+    pub filling: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -118,7 +120,7 @@ fn read_trimmed(path: &str) -> Option<String> {
 /// Reads the battery (the supply of type Battery: `rk817-battery`) and any charger (another
 /// supply that is online: `rk817-charger`).
 pub fn read() -> Reading {
-    let mut r = Reading { percent: None, microvolts: None, charging: false };
+    let mut r = Reading { percent: None, microvolts: None, charging: false, filling: false };
     let Ok(dir) = std::fs::read_dir(SUPPLIES) else { return r };
     for e in dir.flatten() {
         let p = e.path();
@@ -126,7 +128,9 @@ pub fn read() -> Reading {
         if get("type").as_deref() == Some("Battery") {
             r.percent = get("capacity").and_then(|s| s.parse::<u8>().ok());
             r.microvolts = get("voltage_now").and_then(|s| s.parse().ok());
-            r.charging |= matches!(get("status").as_deref(), Some("Charging" | "Full"));
+            let status = get("status");
+            r.charging |= matches!(status.as_deref(), Some("Charging" | "Full"));
+            r.filling = status.as_deref() == Some("Charging");
         } else if get("online").as_deref() == Some("1") {
             r.charging = true;
         }
@@ -134,9 +138,23 @@ pub fn read() -> Reading {
     r
 }
 
-/// The red status LED's directory, if the board has one.
-fn red_led() -> Option<(String, u32)> {
-    let name = std::fs::read_dir(LEDS).ok()?.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).find(|n| n.contains("red"))?;
+/// The green power, amber charging and red status LEDs share one lamp on the RG353VS; on the RG DS
+/// green and red share the power lamp and amber is a lamp of its own. Only one colour of a lamp is
+/// lit at a time, so the colours read clearly instead of mixing.
+fn amber_shares_the_power_lamp() -> bool {
+    std::fs::read("/proc/device-tree/compatible").is_ok_and(|c| c.windows(6).any(|w| w == b"rg353v"))
+}
+
+/// Green (power) and amber (charging) for a reading and the red warning LED's state.
+pub fn lamp(r: &Reading, red: Led, amber_shared: bool) -> (bool, bool) {
+    let amber = r.filling;
+    let green = red == Led::Off && !(amber_shared && amber);
+    (green, amber)
+}
+
+/// The directory of the LED whose name holds `colour`, and its full brightness.
+fn led(colour: &str) -> Option<(String, u32)> {
+    let name = std::fs::read_dir(LEDS).ok()?.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).find(|n| n.contains(colour))?;
     let dir = format!("{LEDS}/{name}");
     let max = read_trimmed(&format!("{dir}/max_brightness")).and_then(|s| s.parse().ok()).unwrap_or(255);
     Some((dir, max))
@@ -164,7 +182,7 @@ pub fn cutoff_fired() -> bool {
 
 /// Starts the LED thread and the polling thread (a read every 2 s).
 pub fn start() {
-    if let Some((dir, max)) = red_led() {
+    if let Some((dir, max)) = led("red") {
         let path = format!("{dir}/brightness");
         let _ = std::thread::Builder::new().name("redled".into()).spawn(move || {
             let mut on = false;
@@ -188,10 +206,22 @@ pub fn start() {
     let _ = std::thread::Builder::new().name("battery".into()).spawn(|| {
         let mut cutoff = Cutoff::default();
         let mut last = "ok";
+        let shared = amber_shares_the_power_lamp();
+        let (green, amber) = (led("green"), led("amber"));
+        let mut shown = None;
         loop {
             let r = read();
             let led = led_for(&r);
             set_led(led);
+            let want = lamp(&r, led, shared);
+            if shown != Some(want) {
+                shown = Some(want);
+                for (l, on) in [(&green, want.0), (&amber, want.1)] {
+                    if let Some((dir, max)) = l {
+                        let _ = std::fs::write(format!("{dir}/brightness"), if on { max.to_string() } else { "0".into() });
+                    }
+                }
+            }
             if level(led) != last {
                 last = level(led);
                 crate::log(&format!("feather-init: battery warning {last} ({:?} %, {:?} uV, charging {})", r.percent, r.microvolts, r.charging));
@@ -264,7 +294,7 @@ mod tests {
     use super::*;
 
     fn r(percent: u8, mv: u32, charging: bool) -> Reading {
-        Reading { percent: Some(percent), microvolts: Some(mv * 1000), charging }
+        Reading { percent: Some(percent), microvolts: Some(mv * 1000), charging, filling: charging }
     }
 
     #[test]
@@ -290,10 +320,10 @@ mod tests {
 
     #[test]
     fn a_failed_read_is_not_a_battery() {
-        let bad = Reading { percent: None, microvolts: Some(0), charging: false };
+        let bad = Reading { percent: None, microvolts: Some(0), charging: false, filling: false };
         assert!(!bad.empty());
         assert_eq!(led_for(&bad), Led::Off);
-        let none = Reading { percent: None, microvolts: None, charging: false };
+        let none = Reading { percent: None, microvolts: None, charging: false, filling: false };
         assert!(!none.empty());
     }
 
@@ -324,5 +354,20 @@ mod tests {
         assert!(!r(3, 3600, true).recovered());
         assert!(!r(5, 3550, true).recovered());
         assert!(r(4, 3560, true).recovered());
+    }
+
+    #[test]
+    fn one_colour_per_lamp() {
+        let charging = r(50, 3900, true);
+        let full = Reading { filling: false, ..charging };
+        let low = r(10, 3600, false);
+        // RG DS: amber is its own lamp, green stays with it.
+        assert_eq!(lamp(&charging, Led::Off, false), (true, true));
+        // RG353VS: one lamp, amber alone while charging, green again when full.
+        assert_eq!(lamp(&charging, Led::Off, true), (false, true));
+        assert_eq!(lamp(&full, Led::Off, true), (true, false));
+        // The red warning puts green out (red and green share the power lamp on both).
+        assert_eq!(lamp(&low, led_for(&low), true), (false, false));
+        assert_eq!(lamp(&low, led_for(&low), false), (false, false));
     }
 }
