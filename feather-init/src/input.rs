@@ -8,6 +8,8 @@ use std::os::unix::fs::OpenOptionsExt;
 pub enum Event {
     Key { name: &'static str, down: bool },
     Axis { name: &'static str, value: i32 },
+    /// A switch (EV_SW); the RG DS lid is "LID", on = closed.
+    Switch { name: &'static str, on: bool },
 }
 
 pub struct Inputs {
@@ -16,6 +18,7 @@ pub struct Inputs {
 
 const EV_KEY: u16 = 1;
 const EV_ABS: u16 = 3;
+const EV_SW: u16 = 5;
 
 impl Inputs {
     pub fn open() -> Inputs {
@@ -62,6 +65,7 @@ impl Inputs {
                 match ty {
                     EV_KEY if value != 2 => out.push(Event::Key { name: key_name(code), down: value == 1 }),
                     EV_ABS => out.push(Event::Axis { name: abs_name(code), value }),
+                    EV_SW => out.push(Event::Switch { name: if code == 0 { "LID" } else { "?" }, on: value != 0 }),
                     _ => {}
                 }
             }

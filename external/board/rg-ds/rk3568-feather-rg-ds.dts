@@ -48,18 +48,10 @@
 };
 
 /*
- * One screen: the game is on the TOP panel (dsi1, vp1). The bottom panel (dsi0, vp0), its
- * D-PHY and its backlight are switched off, so userspace sees a single DRM connector and the
- * bottom panel stays unpowered (its regulators are only enabled by the panel driver).
+ * Both panels on: DS games use one screen per panel (DSperate's dual_window), GB/GBA the top one
+ * (feather-play picks the highest video port). The bottom panel's gt911 is the DS touchscreen;
+ * the top panel's has no use here, so it is off (no probe, no power).
  */
-&dsi0 {
-	status = "disabled";
-};
-
-&dsi_dphy0 {
-	status = "disabled";
-};
-
-&backlight0 {
+&touch1 {
 	status = "disabled";
 };

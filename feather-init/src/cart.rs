@@ -3,12 +3,16 @@
 
 use std::ffi::CString;
 
+/// Not a libretro core: DS games run in DSperate, its own program.
+pub const DS_EMULATOR: &str = "dsperate";
+
 /// The core that plays a ROM, by extension (case-insensitive).
 pub fn core_for(name: &str) -> Option<&'static str> {
     let (_, ext) = name.rsplit_once('.')?;
     match ext.to_ascii_lowercase().as_str() {
         "gb" | "gbc" => Some("gambatte_libretro.so"),
         "gba" => Some("mgba_libretro.so"),
+        "nds" => Some(DS_EMULATOR),
         _ => None,
     }
 }
@@ -202,6 +206,7 @@ mod tests {
         assert_eq!(core_for("Game.Gba"), Some("mgba_libretro.so"));
         assert_eq!(core_for("notes.txt"), None);
         assert_eq!(core_for("gba"), None);
+        assert_eq!(core_for("x.NDS"), Some(DS_EMULATOR));
     }
 
     #[test]

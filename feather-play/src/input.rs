@@ -8,6 +8,9 @@ use std::os::unix::fs::OpenOptionsExt;
 const EV_KEY: u16 = 1;
 const EV_ABS: u16 = 3;
 const KEY_POWER: u16 = 116;
+const EV_SW: u16 = 5;
+/// The RG DS lid: closing it ends the game like the power key.
+const SW_LID: u16 = 0;
 const ABS_X: u16 = 0;
 const ABS_Y: u16 = 1;
 
@@ -104,7 +107,7 @@ impl Inputs {
         Inputs { devs, keys: 0 }
     }
 
-    /// Reads everything pending. Returns true when the power key went down.
+    /// Reads everything pending. Returns true when the power key went down or the lid closed.
     pub fn poll(&mut self) -> bool {
         let mut power = false;
         for dev in &mut self.devs {
@@ -127,6 +130,7 @@ impl Inputs {
                                 if value == 1 { self.keys |= bit } else { self.keys &= !bit }
                             }
                         }
+                        EV_SW if code == SW_LID && value == 1 => power = true,
                         EV_ABS if dev.ranges.is_some() && (code == ABS_X || code == ABS_Y) => {
                             dev.pos[code as usize] = value;
                         }

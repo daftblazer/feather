@@ -17,6 +17,8 @@ use std::time::Instant;
 
 const PLAYER: &str = "/usr/bin/feather-play";
 const CORE_DIR: &str = "/usr/lib/libretro";
+const DS_EMULATOR_BIN: &str = "/usr/bin/dsperate";
+const DS_CONFIG: &str = "/etc/dsperate/dsperate.ini";
 /// The boot log: on the system card's data partition, so a development cycle (flash, boot,
 /// read the log) needs only that card; on the cartridge when /data is missing.
 /// The boot log while running: the settings partition (ext4, cheap to write during boot), copied
@@ -70,7 +72,7 @@ fn cartridge(boot: f64, pads: input::Inputs, system: std::thread::JoinHandle<()>
             match cart::pick_rom(cart::top_folder()) {
                 cart::Pick::Nothing => (
                     "NO GAME ON THE CARD".to_string(),
-                    vec!["Put one .gb, .gbc or .gba file in the top folder of the card.".into()],
+                    vec!["Put one .gb, .gbc, .gba or .nds file in the top folder of the card.".into()],
                 ),
                 cart::Pick::Several(v) => {
                     let mut lines = vec!["Keep only one of these on the card:".to_string()];
@@ -95,15 +97,20 @@ fn play(rom: &str, core: &str) -> String {
     loop {
         // The player must be the only DRM master, so feather-init holds no display here.
         let log_file = std::fs::OpenOptions::new().create(true).append(true).open(log_file());
-        let mut cmd = Command::new(PLAYER);
-        cmd.arg(format!("{CORE_DIR}/{core}")).arg(format!("/cart/{rom}")).stdin(Stdio::null()).stdout(Stdio::null());
+        let ds = core == cart::DS_EMULATOR;
+        let mut cmd = if ds { ds_command(rom) } else { Command::new(PLAYER) };
+        if !ds {
+            cmd.arg(format!("{CORE_DIR}/{core}")).arg(format!("/cart/{rom}"));
+        }
+        cmd.stdin(Stdio::null()).stdout(Stdio::null());
         if let Ok(f) = log_file {
             cmd.stderr(f);
         }
         // The panel init already switched on goes to the player as an inherited descriptor (the
         // same DRM file, so the player is master and its first commit needs no mode-set).
+        // DSperate opens the display through SDL, so it gets none.
         let panel = display::take_woken();
-        if let Some(f) = &panel {
+        if let Some(f) = panel.as_ref().filter(|_| !ds) {
             use std::os::fd::AsRawFd;
             let fd = f.as_raw_fd();
             cmd.env("FEATHER_DRM_FD", fd.to_string());
@@ -113,9 +120,35 @@ fn play(rom: &str, core: &str) -> String {
                 libc::fcntl(fd, libc::F_SETFD, 0);
             }
         }
-        let child = cmd.spawn();
+        if ds {
+            // DSperate leaves the mixer alone; feather-play sets the same routing itself.
+            if let Err(e) = sound::route_to_speaker() {
+                log(&format!("feather-init: sound routing: {e}"));
+            }
+            log(&format!("feather-init: starting DSperate at {:.2}s since power-on", since_power_on()));
+        }
         // init must not keep the DRM file open: once the player exits, a fresh open (the
-        // message screen) has to be able to become master.
+        // message screen) has to be able to become master. Closed before the spawn for DSperate,
+        // which becomes master itself.
+        if ds {
+            drop(panel);
+            let child = cmd.spawn();
+            drop(cmd);
+            match child {
+                Ok(c) => {
+                    if let Some(reason) = run_ds(c) {
+                        log(&format!("feather-init: game stopped: {reason}"));
+                        append_log(&format!("feather-init: game stopped: {reason}\n"));
+                        if !budget.allow(started.elapsed().as_secs_f64()) {
+                            return reason;
+                        }
+                    }
+                    continue;
+                }
+                Err(e) => return format!("cannot start DSperate: {e}"),
+            }
+        }
+        let child = cmd.spawn();
         drop(panel);
         let status = child.and_then(|mut c| c.wait());
         // The Command still holds the log file (its stderr); close it before anything unmounts.
@@ -131,6 +164,73 @@ fn play(rom: &str, core: &str) -> String {
             return reason;
         }
     }
+}
+
+/// DSperate's command line and environment. Its configuration is the read-only file in the image;
+/// what it writes for itself (caches) goes to the settings partition.
+fn ds_command(rom: &str) -> Command {
+    let mut cmd = Command::new(DS_EMULATOR_BIN);
+    cmd.arg("--config").arg(DS_CONFIG).arg(format!("/cart/{rom}"));
+    let home = if system::persistent() { "/data/dsperate" } else { "/tmp" };
+    let _ = std::fs::create_dir_all(home);
+    let card = sound::Card::detect();
+    cmd.env("HOME", home)
+        .env("XDG_CONFIG_HOME", format!("{home}/config"))
+        .env("XDG_CACHE_HOME", format!("{home}/cache"))
+        .env("SDL_VIDEODRIVER", "kmsdrm")
+        .env("SDL_AUDIODRIVER", "alsa")
+        .env("AUDIODEV", format!("plughw:CARD={}", card.id))
+        // KMS numbers the panels by DSI host: display 0 is the bottom panel (dsi0), 1 the top.
+        // The bottom panel's gt911 is the DS touchscreen (the top one is off in the device tree).
+        .env("DS_DUAL_SCREENS", "upper=1,lower=0:goodix");
+    cmd
+}
+
+/// Waits for DSperate. The power key (or closing the lid) asks it to stop (SIGTERM: it writes the battery save and
+/// exits), then the handheld powers off. Returns why it stopped when that was not the power key.
+fn run_ds(mut child: std::process::Child) -> Option<String> {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+    let pid = child.id() as libc::pid_t;
+    let asked = Arc::new(AtomicBool::new(false));
+    let done = Arc::new(AtomicBool::new(false));
+    {
+        let (asked, done) = (asked.clone(), done.clone());
+        let _ = std::thread::Builder::new().name("dspower".into()).spawn(move || {
+            let mut pads = input::Inputs::open();
+            while !done.load(Ordering::Relaxed) {
+                let power = pads.wait(100).into_iter().any(|e| {
+                    matches!(e, input::Event::Key { name: "POWER", down: true } | input::Event::Switch { name: "LID", on: true })
+                });
+                if power && !asked.swap(true, Ordering::Relaxed) {
+                    log("feather-init: power key or lid: stopping DSperate");
+                    unsafe { libc::kill(pid, libc::SIGTERM) };
+                    // A stuck emulator must not keep the handheld on.
+                    for _ in 0..100 {
+                        std::thread::sleep(std::time::Duration::from_millis(100));
+                        if done.load(Ordering::Relaxed) {
+                            return;
+                        }
+                    }
+                    log("feather-init: DSperate did not stop in 10 s, killing it");
+                    unsafe { libc::kill(pid, libc::SIGKILL) };
+                    return;
+                }
+            }
+        });
+    }
+    let status = child.wait();
+    done.store(true, Ordering::Relaxed);
+    if asked.load(Ordering::Relaxed) {
+        if let Ok(st) = &status {
+            log(&format!("feather-init: DSperate stopped ({})", describe_exit(st)));
+        }
+        power_down();
+    }
+    Some(match status {
+        Ok(st) => describe_exit(&st),
+        Err(e) => format!("cannot wait for DSperate: {e}"),
+    })
 }
 
 fn describe_exit(st: &std::process::ExitStatus) -> String {
@@ -161,6 +261,9 @@ fn message_screen(title: &str, lines: &[String], mut pads: input::Inputs) -> ! {
                     "POWER" if down => power_down(),
                     _ => {}
                 }
+            }
+            if let input::Event::Switch { name: "LID", on: true } = ev {
+                power_down();
             }
         }
         if select && start {
@@ -218,6 +321,11 @@ fn hardware_test(boot: f64, started: Instant, mut pads: input::Inputs) -> ! {
                         Some(slot) => slot.1 = value,
                         None => status.axes.push((name, value)),
                     }
+                }
+                // Listed like a key, so the lid can be checked here (no power-off on this screen).
+                input::Event::Switch { name, on } => {
+                    status.last.insert(0, format!("{name} {}", if on { "CLOSED" } else { "OPEN" }));
+                    status.last.truncate(8);
                 }
             }
         }

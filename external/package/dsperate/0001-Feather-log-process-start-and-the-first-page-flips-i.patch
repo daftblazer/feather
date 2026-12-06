@@ -1,0 +1,85 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: feather <feather@localhost>
+Date: Sun, 6 Dec 2026 07:35:23 -0600
+Subject: [PATCH] Feather: log process start and the first page flips in
+ seconds since power-on
+
+---
+ src/frontend/sdl/CMakeLists.txt     |  2 +-
+ src/frontend/sdl/display_drm.cpp    |  3 +++
+ src/frontend/sdl/feather_timing.cpp | 33 +++++++++++++++++++++++++++++
+ 3 files changed, 37 insertions(+), 1 deletion(-)
+ create mode 100644 src/frontend/sdl/feather_timing.cpp
+
+diff --git a/src/frontend/sdl/CMakeLists.txt b/src/frontend/sdl/CMakeLists.txt
+index 31f5d4e8..68743e89 100644
+--- a/src/frontend/sdl/CMakeLists.txt
++++ b/src/frontend/sdl/CMakeLists.txt
+@@ -1,6 +1,6 @@
+ # SPDX-License-Identifier: GPL-3.0-or-later
+ add_executable(dsperate main.cpp save_file.cpp config.cpp display.cpp audio.cpp input.cpp pad_faces.cpp menu.cpp ui_font.cpp settings.cpp lid.cpp host_battery.cpp power_key.cpp host_backlight.cpp host_leds.cpp volume_keys.cpp headphone_jack.cpp host_clock.cpp motion.cpp mic_alsa.cpp loader_cart.cpp dmaheap.cpp
+-  display_drm.cpp display_disp.cpp display_fbdev.cpp)
++  display_drm.cpp display_disp.cpp display_fbdev.cpp feather_timing.cpp)
+ # Required on older glibc toolchains where pthread symbols are not in libc.
+ set(THREADS_PREFER_PTHREAD_FLAG ON)
+ find_package(Threads REQUIRED)
+diff --git a/src/frontend/sdl/display_drm.cpp b/src/frontend/sdl/display_drm.cpp
+index fa3952c4..34c98ebe 100644
+--- a/src/frontend/sdl/display_drm.cpp
++++ b/src/frontend/sdl/display_drm.cpp
+@@ -3,6 +3,8 @@
+ #include "display_drm.h"
+ #include "dmaheap.h"
+ #include "drm_uapi.h"
++
++namespace feather { void note_flip(); }
+ #include "frontend/video/select.h"
+ 
+ #include <SDL2/SDL.h>
+@@ -202,6 +204,7 @@ bool DrmOut::flip(int i) {
+   pf.user_data = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(this));
+   if (ioctl(fd_, drmu::IOCTL_MODE_PAGE_FLIP, &pf) < 0) { std::perror("drm: PAGE_FLIP"); bufs_[i].busy = false; return false; }
+   pending_ = i;
++  feather::note_flip();
+   // The flip is applied by a kernel worker queued on this core. Under a real-time thread that keeps the core
+   // for the whole frame (a title over budget) it does not run before the next vblank, and every flip then
+   // takes two refreshes: 30 fps for a frame of 17-33 ms. One yield as a normal task lets it write the flip now.
+diff --git a/src/frontend/sdl/feather_timing.cpp b/src/frontend/sdl/feather_timing.cpp
+new file mode 100644
+index 00000000..e817f4fd
+--- /dev/null
++++ b/src/frontend/sdl/feather_timing.cpp
+@@ -0,0 +1,33 @@
++// SPDX-License-Identifier: GPL-3.0-or-later
++// Feather: start-up timing in the log, in seconds since power-on (the SoC's generic timer starts
++// at power-on and is never reset), so DSperate's start can be compared with the rest of the boot.
++#include <cstdio>
++#include <cstdint>
++
++namespace feather {
++
++double since_power_on() {
++#if defined(__aarch64__)
++  uint64_t cnt, frq;
++  asm volatile("isb; mrs %0, cntvct_el0" : "=r"(cnt));
++  asm volatile("mrs %0, cntfrq_el0" : "=r"(frq));
++  return frq ? static_cast<double>(cnt) / static_cast<double>(frq) : 0.0;
++#else
++  return 0.0;
++#endif
++}
++
++// Every page flip goes through here; the first and the 60th are logged.
++void note_flip() {
++  static unsigned flips = 0;
++  ++flips;
++  if (flips == 1 || flips == 60) std::fprintf(stderr, "dsperate: page flip %u at %.3fs since power-on\n", flips, since_power_on());
++}
++
++namespace {
++struct Start {
++  Start() { std::fprintf(stderr, "dsperate: process start at %.3fs since power-on\n", since_power_on()); }
++} start;
++}  // namespace
++
++}  // namespace feather

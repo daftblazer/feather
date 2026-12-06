@@ -8,7 +8,7 @@ cd "$BINARIES_DIR"
 
 . "$BOARD_DIR"/../common/post-image-lib.sh
 falcon_itb "$BOARD_DIR"/falcon.its.in falcon.itb
-feather_vfat "$BOARD_DIR"/../common
+BOARD_NAME=rg-ds feather_vfat "$BOARD_DIR"/../common
 
 # U-Boot's own outputs that Buildroot does not install: U-Boot proper + TF-A as a regular FIT (the
 # development card boots it) and the maskrom stages.

@@ -59,5 +59,18 @@ feather_vfat() {
 				echo "post-image: $f not found in FEATHER_BIOS_DIR" >&2
 			fi
 		done
+		# DS dumps (RG DS only), under the names DSperate's configuration reads; builders often
+		# keep them under the biosnds/dsfirmware names other emulators use.
+		if [ "${BOARD_NAME:-}" = rg-ds ]; then
+			for pair in bios9.bin:biosnds9.bin bios7.bin:biosnds7.bin firmware.bin:dsfirmware.bin; do
+				dst=${pair%%:*} alt=${pair#*:}
+				for src in "$FEATHER_BIOS_DIR/$dst" "$FEATHER_BIOS_DIR/$alt"; do
+					if [ -f "$src" ]; then
+						"$HOST_DIR"/bin/mcopy -i feather.vfat "$src" ::bios/"$dst"
+						break
+					fi
+				done
+			done
+		fi
 	fi
 }

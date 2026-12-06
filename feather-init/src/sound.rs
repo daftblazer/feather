@@ -52,6 +52,33 @@ impl Card {
     }
 }
 
+/// The RK817 routes its DAC to the headphone outputs by default; point it at what feeds this
+/// board's speaker.
+fn set_mux(se: &alsa::mixer::Selem, name: &str, card: &Card) {
+    if se.is_enumerated() && name == "Playback Mux" {
+        let item = se.iter_enum().ok().and_then(|items| items.flatten().position(|i| i == card.mux_item));
+        if let Some(idx) = item {
+            let _ = se.set_enum_item(SelemChannelId::mono(), idx as u32);
+        }
+    }
+}
+
+/// Unmutes the playback controls and routes the DAC to the speaker, for a player that does not
+/// do it itself (DSperate). Leaves the volume to the system keys.
+pub fn route_to_speaker() -> Result<(), String> {
+    let card = Card::detect();
+    let mixer = Mixer::new(&card.hw(), false).map_err(|e| format!("mixer: {e}"))?;
+    for elem in mixer.iter() {
+        let Some(se) = alsa::mixer::Selem::new(elem) else { continue };
+        let name = se.get_id().get_name().unwrap_or("?").to_string();
+        if se.has_playback_switch() {
+            let _ = se.set_playback_switch_all(1);
+        }
+        set_mux(&se, &name, &card);
+    }
+    Ok(())
+}
+
 pub struct Speaker {
     controls: Vec<String>,
 }
@@ -72,14 +99,7 @@ impl Speaker {
                 let (lo, hi) = se.get_playback_volume_range();
                 let _ = se.set_playback_volume_all(lo + (hi - lo) * 8 / 10);
             }
-            // The RK817 routes its DAC to the headphone outputs by default; point it at what
-            // feeds this board's speaker.
-            if se.is_enumerated() && name == "Playback Mux" {
-                let item = se.iter_enum().ok().and_then(|items| items.flatten().position(|i| i == card.mux_item));
-                if let Some(idx) = item {
-                    let _ = se.set_enum_item(SelemChannelId::mono(), idx as u32);
-                }
-            }
+            set_mux(&se, &name, &card);
             controls.push(name);
         }
         Ok(Speaker { controls })
