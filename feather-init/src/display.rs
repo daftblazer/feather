@@ -1,7 +1,9 @@
 //! The panel through KMS: one dumb buffer drawn on the CPU (messages and the hardware test), and the early panel switch-on handed to the player.
 
 use drm::buffer::DrmFourcc;
-use drm::control::{dumbbuffer::DumbBuffer, Device as _, connector, crtc, framebuffer};
+use drm::control::{atomic::AtomicModeReq, dumbbuffer::DumbBuffer, property, AtomicCommitFlags, Device as _, connector, crtc, framebuffer, plane};
+use drm::{ClientCapability, Device as _};
+use std::collections::HashMap;
 use std::fs::{File, OpenOptions};
 use std::os::fd::{AsFd, BorrowedFd};
 
@@ -29,23 +31,151 @@ pub struct Screen {
 /// the panel on (DRM serialises that with whatever the new owner does next).
 static WOKEN: std::sync::Mutex<Option<File>> = std::sync::Mutex::new(None);
 
-/// Opens the display and switches the panel on (black) in the background: its power-up delays
+/// Opens the display and switches the top panel on (black) without waiting: its power-up delays
 /// then overlap the rest of the boot instead of the player's first mode-set. Every backlight
 /// level goes to 0 first: enabling a panel switches its backlight on, and at level 0 a PWM
 /// backlight stays dark. Whoever shows the first picture sets the levels (the player with its
 /// first frame, from FEATHER_BACKLIGHTS; feather-init's own screens in Screen::open), so both
-/// RG DS screens light together and nothing flashes. Nothing waits for this thread.
+/// RG DS screens light together and nothing flashes.
 pub fn wake() {
     for n in crate::system::backlight_names() {
         let _ = std::fs::write(format!("/sys/class/backlight/{n}/brightness"), "0");
     }
     let Ok(f) = OpenOptions::new().read(true).write(true).open("/dev/dri/card0") else { return };
-    let Ok(dup) = f.try_clone() else { return };
+    if let Ok(dup) = f.try_clone() {
+        let card = Card(dup);
+        if let Err(e) = wake_outputs(&card, true) {
+            crate::log(&format!("feather-init: panel wake: {e}"));
+        }
+    }
     *WOKEN.lock().unwrap() = Some(f);
-    // The same DRM file through a second descriptor, closed once the panel is on.
-    std::thread::spawn(move || {
-        let _ = Screen::setup(Card(dup));
-    });
+}
+
+/// The other panel (the RG DS's bottom one) switched on the same way, for a DS game; nothing on a
+/// one-panel device. A game for one screen never powers the second panel at all.
+pub fn wake_second() {
+    let Some(dup) = WOKEN.lock().unwrap().as_ref().and_then(|f| f.try_clone().ok()) else { return };
+    if let Err(e) = wake_outputs(&Card(dup), false) {
+        crate::log(&format!("feather-init: second panel wake: {e}"));
+    }
+}
+
+/// Switches on, black, the connected output with the highest video port (`top`), or every other
+/// connected output that is still off. Non-blocking atomic commits: each returns at once and the
+/// panel powers up in a kernel worker. A legacy SETCRTC holds every mode-set lock for the whole
+/// power-up (~0.55 s of fixed delays per RG DS panel), so two panels woke one after the other;
+/// commits on separate CRTCs power them up side by side. The player's own first mode-set (same
+/// mode) waits for these and then only swaps the buffer.
+fn wake_outputs(card: &Card, top: bool) -> Result<(), String> {
+    card.set_client_capability(ClientCapability::Atomic, true).map_err(|e| format!("atomic: {e}"))?;
+    let r = wake_outputs_atomic(card, top);
+    // The descriptor goes to the player, which uses the legacy calls: leave it as it was.
+    let _ = card.set_client_capability(ClientCapability::Atomic, false);
+    r
+}
+
+fn wake_outputs_atomic(card: &Card, top: bool) -> Result<(), String> {
+    let res = card.resource_handles().map_err(|e| format!("resources: {e}"))?;
+    let outputs: Vec<(connector::Info, usize)> = res
+        .connectors()
+        .iter()
+        .filter_map(|&c| card.get_connector(c, false).ok())
+        .filter(|c| c.state() == connector::State::Connected && !c.modes().is_empty())
+        .map(|c| {
+            let rank = crtc_rank(card, &res, &c);
+            (c, rank)
+        })
+        .collect();
+    let chosen: Vec<connector::Info> = if top {
+        pick_output(outputs).into_iter().collect()
+    } else {
+        // Every output not yet driven (the top one is: its connector already has a CRTC).
+        outputs
+            .into_iter()
+            .map(|o| o.0)
+            .filter(|c| prop_value(card, c.handle(), "CRTC_ID").unwrap_or(0) == 0)
+            .collect()
+    };
+    // CRTCs in use, or claimed by an earlier output in this pass.
+    let mut taken: Vec<crtc::Handle> = res
+        .crtcs()
+        .iter()
+        .copied()
+        .filter(|&c| card.get_crtc(c).map(|i| i.mode().is_some()).unwrap_or(false))
+        .collect();
+    for conn in chosen {
+        let enc = conn
+            .current_encoder()
+            .or_else(|| conn.encoders().first().copied())
+            .ok_or("no encoder")?;
+        let enc = card.get_encoder(enc).map_err(|e| e.to_string())?;
+        let Some(crtc) = res.filter_crtcs(enc.possible_crtcs()).into_iter().find(|c| !taken.contains(c)) else {
+            return Err("no free crtc".into());
+        };
+        taken.push(crtc);
+        commit_black(card, &res, &conn, crtc)?;
+    }
+    Ok(())
+}
+
+/// One output on, showing a black buffer (dumb buffers start zeroed), without waiting for it.
+fn commit_black(card: &Card, res: &drm::control::ResourceHandles, conn: &connector::Info, crtc: crtc::Handle) -> Result<(), String> {
+    let mode = conn.modes()[0];
+    let (w, h) = mode.size();
+    let buf = card
+        .create_dumb_buffer((w as u32, h as u32), DrmFourcc::Xrgb8888, 32)
+        .map_err(|e| format!("dumb buffer: {e}"))?;
+    let fb = card.add_framebuffer(&buf, 24, 32).map_err(|e| format!("framebuffer: {e}"))?;
+    // A plain handle: the buffer lives as long as the DRM file, which goes to the player.
+    let plane = primary_plane(card, res, crtc).ok_or("no primary plane")?;
+    let blob = card.create_property_blob(&mode).map_err(|e| format!("mode blob: {e}"))?;
+    let cp = props(card, conn.handle())?;
+    let kp = props(card, crtc)?;
+    let pp = props(card, plane)?;
+    let get = |m: &HashMap<String, property::Handle>, n: &str| m.get(n).copied().ok_or(format!("no {n} property"));
+    let mut req = AtomicModeReq::new();
+    req.add_property(conn.handle(), get(&cp, "CRTC_ID")?, property::Value::CRTC(Some(crtc)));
+    req.add_property(crtc, get(&kp, "MODE_ID")?, blob);
+    req.add_property(crtc, get(&kp, "ACTIVE")?, property::Value::Boolean(true));
+    req.add_property(plane, get(&pp, "FB_ID")?, property::Value::Framebuffer(Some(fb)));
+    req.add_property(plane, get(&pp, "CRTC_ID")?, property::Value::CRTC(Some(crtc)));
+    for (n, v) in [("SRC_X", 0u64), ("SRC_Y", 0), ("SRC_W", (w as u64) << 16), ("SRC_H", (h as u64) << 16), ("CRTC_W", w as u64), ("CRTC_H", h as u64)] {
+        req.add_property(plane, get(&pp, n)?, property::Value::UnsignedRange(v));
+    }
+    for n in ["CRTC_X", "CRTC_Y"] {
+        req.add_property(plane, get(&pp, n)?, property::Value::SignedRange(0));
+    }
+    card.atomic_commit(AtomicCommitFlags::ALLOW_MODESET | AtomicCommitFlags::NONBLOCK, req)
+        .map_err(|e| format!("commit: {e}"))
+}
+
+/// The primary plane that can show `crtc`.
+fn primary_plane(card: &Card, res: &drm::control::ResourceHandles, crtc: crtc::Handle) -> Option<plane::Handle> {
+    const PRIMARY: u64 = 1; // DRM_PLANE_TYPE_PRIMARY
+    card.plane_handles().ok()?.into_iter().find(|&p| {
+        let Ok(info) = card.get_plane(p) else { return false };
+        res.filter_crtcs(info.possible_crtcs()).contains(&crtc)
+            && info.crtc().is_none_or(|c| c == crtc)
+            && prop_value(card, p, "type") == Some(PRIMARY)
+    })
+}
+
+fn props<H: drm::control::ResourceHandle>(card: &Card, h: H) -> Result<HashMap<String, property::Handle>, String> {
+    let set = card.get_properties(h).map_err(|e| format!("properties: {e}"))?;
+    let (ids, _) = set.as_props_and_values();
+    Ok(ids
+        .iter()
+        .filter_map(|&id| card.get_property(id).ok().map(|i| (i.name().to_string_lossy().into_owned(), id)))
+        .collect())
+}
+
+fn prop_value<H: drm::control::ResourceHandle>(card: &Card, h: H, name: &str) -> Option<u64> {
+    let set = card.get_properties(h).ok()?;
+    let (ids, vals) = set.as_props_and_values();
+    ids.iter()
+        .zip(vals)
+        .find(|(id, _)| card.get_property(**id).map(|i| i.name().to_bytes() == name.as_bytes()).unwrap_or(false))
+        .map(|(_, v)| *v)
 }
 
 /// The display wake() opened (DRM master), without waiting for the panel; None if taken.

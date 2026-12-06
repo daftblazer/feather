@@ -79,6 +79,9 @@ fn cartridge(boot: f64, pads: input::Inputs, system: std::thread::JoinHandle<()>
                     ("MORE THAN ONE GAME".to_string(), lines)
                 }
                 cart::Pick::One { rom, core } => {
+                    if core == cart::DS_EMULATOR {
+                        display::wake_second(); // both screens: the bottom one powers up alongside the top
+                    }
                     let reason = play(&rom, core);
                     ("THE GAME KEEPS CRASHING".to_string(), vec![reason])
                 }
