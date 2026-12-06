@@ -130,7 +130,6 @@ std::string Kms::setup(int fd) {
 
   // Switch both panels on, black, with the first buffer showing. A mode set with the same mode on
   // a panel feather-init already woke changes nothing the panel would notice.
-  backlight::Hold dark;  // no light while the panels power up
   for (int i = 0; i < 2; ++i) {
     Panel& p = panels_[i];
     drmu::mode_crtc sc = {};
@@ -144,10 +143,8 @@ std::string Kms::setup(int fd) {
     p.bufs_[0].state = Panel::State::Shown;
     p.shown_ = 0;
   }
-  // Powering a panel up switches its backlight on (the top one since feather-init woke it): dark
-  // until both show the game, so the two screens light up together.
-  backlight::set_all(false);
-  dark.release();  // the levels back, behind the switched-off backlights
+  // feather-init left every backlight at level 0 (enabling a panel switches its backlight on):
+  // the levels are set once both panels show the game, so the two screens light up together.
   std::fprintf(stderr, "feather-ds: top panel connector %u crtc %u, bottom connector %u crtc %u, %ux%u at %.2f Hz\n", panels_[0].conn_,
                panels_[0].crtc_, panels_[1].conn_, panels_[1].crtc_, kPanelW, kPanelH, refresh_hz_);
   return {};
@@ -307,7 +304,7 @@ void Panel::retire() {
 void Kms::panel_shown() {
   if (lit_ || !panels_[0].shown_game_ || !panels_[1].shown_game_) return;
   lit_ = true;
-  backlight::set_all(true);
+  backlight::light();
   std::fprintf(stderr, "feather-ds: both screens lit at %.3fs since power-on\n", since_power_on());
 }
 

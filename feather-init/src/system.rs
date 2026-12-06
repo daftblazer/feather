@@ -182,15 +182,45 @@ fn apply_volume(step: u32) {
     }
 }
 
+/// The backlights under /sys/class/backlight.
+pub fn backlight_names() -> Vec<String> {
+    std::fs::read_dir("/sys/class/backlight")
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect()
+}
+
+/// Each backlight with its level for a brightness step.
+fn backlight_levels(step: u32) -> Vec<(String, u64)> {
+    backlight_names()
+        .into_iter()
+        .filter_map(|n| {
+            let max: u64 = std::fs::read_to_string(format!("/sys/class/backlight/{n}/max_brightness")).ok()?.trim().parse().ok()?;
+            (max > 0).then(|| (n, backlight_value(step, max)))
+        })
+        .collect()
+}
+
 fn apply_brightness(step: u32) {
-    let Ok(dir) = std::fs::read_dir("/sys/class/backlight") else { return };
-    for e in dir.flatten() {
-        let p = e.path();
-        let max: u64 = std::fs::read_to_string(p.join("max_brightness")).ok().and_then(|s| s.trim().parse().ok()).unwrap_or(0);
-        if max > 0 {
-            let _ = std::fs::write(p.join("brightness"), backlight_value(step, max).to_string());
-        }
+    for (n, level) in backlight_levels(step) {
+        let _ = std::fs::write(format!("/sys/class/backlight/{n}/brightness"), level.to_string());
     }
+}
+
+fn brightness_step() -> u32 {
+    with_store(|s| s.settings.brightness).unwrap_or(Settings::default().brightness)
+}
+
+/// The screens lit at the set brightness (wake() left them at level 0).
+pub fn light_screens() {
+    apply_brightness(brightness_step());
+}
+
+/// For the player's FEATHER_BACKLIGHTS: "name=level,..." to set with its first frame.
+pub fn backlight_env() -> String {
+    backlight_levels(brightness_step()).iter().map(|(n, l)| format!("{n}={l}")).collect::<Vec<_>>().join(",")
 }
 
 /// Mounts the settings partition (the second partition of the system card) at /data.
@@ -284,9 +314,7 @@ pub fn start() {
     let _ = std::thread::Builder::new().name("syskeys".into()).spawn(move || {
         // Off the boot path: opening the mixer takes ~40 ms, and the game needs neither yet.
         apply_volume(settings.volume);
-        // Not while wake() powers the panel up with the level held at 0.
-        let _ = crate::display::dark_backlights();
-        apply_brightness(settings.brightness);
+        // No brightness here: the screens stay at level 0 until there is a picture (wake()).
         // Own descriptors: the player reads the same devices (not exclusively) at the same time.
         let mut pads = Inputs::open();
         let mut keys = Keys::default();
