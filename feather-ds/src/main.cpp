@@ -166,6 +166,13 @@ int main(int argc, char** argv) {
   // until the first frame (rt_budget.h).
   std::optional<ds::sdl::OffRealtime> startup_off_rt(std::in_place);
 
+  // The ROM mapped first, before any other thread: mapping it while the display thread set up its
+  // buffers took 327 ms on the RG DS (2026-12-06), alone it should take next to nothing.
+  const double map_at = feather::since_power_on();
+  std::string map_err;
+  std::unique_ptr<ds::cart::RomSource> rom_src = ds::cart::RomSource::map_file(args.rom, map_err);
+  const double map_ms = (feather::since_power_on() - map_at) * 1000.0;
+
   feather::FlipReport flips;
   Io io;
   std::future<std::string> io_ready;
@@ -213,15 +220,9 @@ int main(int argc, char** argv) {
       close(fd);
     }
   }
-  // load_rom's two halves, timed apart: the file mapped, then the cart built on it. load_rom
-  // itself (zips, the read-into-memory fallback) only when mapping fails.
-  bool rom_ok;
-  {
-    std::string map_err;
-    std::unique_ptr<ds::cart::RomSource> src = ds::cart::RomSource::map_file(args.rom, map_err);
-    step("rom map");
-    rom_ok = src ? nds->load_rom_source(std::move(src)) : nds->load_rom(args.rom);
-  }
+  // The cart built on the ROM mapped at the start; load_rom itself (zips, the read-into-memory
+  // fallback) only when mapping failed.
+  const bool rom_ok = rom_src ? nds->load_rom_source(std::move(rom_src)) : nds->load_rom(args.rom);
   if (!rom_ok) {
     if (io_ready.valid()) io_ready.wait();
     return fail("cannot read " + args.rom + (nds->rom_error.empty() ? "" : ": " + nds->rom_error));
@@ -271,7 +272,7 @@ int main(int argc, char** argv) {
 
   const feather::PanelScale scale;
   step("scaler");
-  std::fprintf(stderr, "feather-ds: start-up %s\n", steps.c_str());
+  std::fprintf(stderr, "feather-ds: start-up rom map %.0f ms (first), %s\n", map_ms, steps.c_str());
   ds::sdl::RtBudget rt_budget;
   startup_off_rt.reset();  // back to the real-time class, with a nap, where emulation begins
   if (!args.no_io) {

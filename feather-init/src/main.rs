@@ -6,6 +6,7 @@
 //! message screen. Holding SELECT while booting shows the hardware test screen instead
 //! (buttons, sticks, sound). SELECT + START or POWER powers off from every screen.
 
+mod devlink;
 mod cart;
 mod display;
 mod input;
@@ -43,6 +44,7 @@ fn main() {
         mount_basics();
     }
     display::wake();
+    devlink::start();
     // The settings partition mounts while the cartridge is still being detected.
     let system = std::thread::spawn(system::start);
     let boot = uptime();
@@ -105,17 +107,11 @@ fn play(rom: &str, core: &str) -> String {
             cmd.arg(format!("{CORE_DIR}/{core}")).arg(format!("/cart/{rom}"));
         }
         cmd.stdin(Stdio::null()).stdout(Stdio::null());
-        // feather-ds's lines get their arrival time (seconds since power-on) on the way to the log:
-        // its timing lines carry none, and they are the start-up timeline.
-        let mut ds_log = None;
-        if let Ok(f) = log_file {
-            if ds {
-                cmd.stderr(Stdio::piped());
-                ds_log = Some(f);
-            } else {
-                cmd.stderr(f);
-            }
-        }
+        // The player's lines go through here to the log and the USB log (devlink). feather-ds's get
+        // their arrival time (seconds since power-on): its timing lines carry none, and they are the
+        // start-up timeline; feather-play times its own.
+        cmd.stderr(Stdio::piped());
+        let mut player_log = Some(log_file.ok());
         // The panel init already switched on goes to the player as an inherited descriptor (the
         // same DRM file, so the player is master and its first commit needs no mode-set).
         // The screens are at level 0 (display::wake): the player sets these with its first frame.
@@ -146,8 +142,8 @@ fn play(rom: &str, core: &str) -> String {
             drop(cmd);
             match child {
                 Ok(mut c) => {
-                    if let (Some(err), Some(f)) = (c.stderr.take(), ds_log.take()) {
-                        stamp_lines(err, f);
+                    if let (Some(err), Some(f)) = (c.stderr.take(), player_log.take()) {
+                        stamp_lines(err, f, ds);
                     }
                     if let Some(reason) = run_ds(c) {
                         log(&format!("feather-init: game stopped: {reason}"));
@@ -191,11 +187,16 @@ fn ds_command(rom: &str) -> Command {
 }
 
 /// Copies a child's output to the log, each line prefixed with when it arrived.
-fn stamp_lines(from: std::process::ChildStderr, mut to: std::fs::File) {
+fn stamp_lines(from: std::process::ChildStderr, mut to: Option<std::fs::File>, stamp: bool) {
     use std::io::{BufRead, Write};
-    let _ = std::thread::Builder::new().name("dslog".into()).spawn(move || {
+    let _ = std::thread::Builder::new().name("playerlog".into()).spawn(move || {
         for line in std::io::BufReader::new(from).split(b'\n').map_while(Result::ok) {
-            let _ = writeln!(to, "[{:8.3}] {}", since_power_on(), String::from_utf8_lossy(&line));
+            let text = String::from_utf8_lossy(&line);
+            let line = if stamp { format!("[{:8.3}] {text}", since_power_on()) } else { text.into_owned() };
+            if let Some(f) = to.as_mut() {
+                let _ = writeln!(f, "{line}");
+            }
+            devlink::send(line);
         }
     });
 }
