@@ -1,14 +1,14 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: feather <feather@localhost>
 Date: Sun, 6 Dec 2026 07:35:23 -0600
-Subject: [PATCH] Feather: log process start and the first page flips in
- seconds since power-on
+Subject: [PATCH] Feather: log process start and page flip rate in seconds
+ since power-on
 
 ---
  src/frontend/sdl/CMakeLists.txt     |  2 +-
  src/frontend/sdl/display_drm.cpp    |  3 +++
- src/frontend/sdl/feather_timing.cpp | 33 +++++++++++++++++++++++++++++
- 3 files changed, 37 insertions(+), 1 deletion(-)
+ src/frontend/sdl/feather_timing.cpp | 39 +++++++++++++++++++++++++++++
+ 3 files changed, 43 insertions(+), 1 deletion(-)
  create mode 100644 src/frontend/sdl/feather_timing.cpp
 
 diff --git a/src/frontend/sdl/CMakeLists.txt b/src/frontend/sdl/CMakeLists.txt
@@ -46,10 +46,10 @@ index fa3952c4..34c98ebe 100644
    // takes two refreshes: 30 fps for a frame of 17-33 ms. One yield as a normal task lets it write the flip now.
 diff --git a/src/frontend/sdl/feather_timing.cpp b/src/frontend/sdl/feather_timing.cpp
 new file mode 100644
-index 00000000..e817f4fd
+index 00000000..9890dab6
 --- /dev/null
 +++ b/src/frontend/sdl/feather_timing.cpp
-@@ -0,0 +1,33 @@
+@@ -0,0 +1,39 @@
 +// SPDX-License-Identifier: GPL-3.0-or-later
 +// Feather: start-up timing in the log, in seconds since power-on (the SoC's generic timer starts
 +// at power-on and is never reset), so DSperate's start can be compared with the rest of the boot.
@@ -69,11 +69,17 @@ index 00000000..e817f4fd
 +#endif
 +}
 +
-+// Every page flip goes through here; the first and the 60th are logged.
++// Every page flip goes through here (both panels): the first, then every 1200th (about ten seconds
++// of both panels at 60 Hz) with the rate since the last one, so a slow stretch shows in the log.
 +void note_flip() {
 +  static unsigned flips = 0;
++  static double last = 0.0;
 +  ++flips;
-+  if (flips == 1 || flips == 60) std::fprintf(stderr, "dsperate: page flip %u at %.3fs since power-on\n", flips, since_power_on());
++  if (flips != 1 && flips % 1200 != 0) return;
++  const double now = since_power_on();
++  if (flips == 1) std::fprintf(stderr, "dsperate: page flip 1 at %.3fs since power-on\n", now);
++  else std::fprintf(stderr, "dsperate: page flip %u at %.3fs, %.2f flips/s per panel since the last report\n", flips, now, 600.0 / (now - last));
++  last = now;
 +}
 +
 +namespace {

@@ -103,8 +103,16 @@ fn play(rom: &str, core: &str) -> String {
             cmd.arg(format!("{CORE_DIR}/{core}")).arg(format!("/cart/{rom}"));
         }
         cmd.stdin(Stdio::null()).stdout(Stdio::null());
+        // DSperate's lines get their arrival time (seconds since power-on) on the way to the log:
+        // its own messages carry none, and they are the start-up timeline.
+        let mut ds_log = None;
         if let Ok(f) = log_file {
-            cmd.stderr(f);
+            if ds {
+                cmd.stderr(Stdio::piped());
+                ds_log = Some(f);
+            } else {
+                cmd.stderr(f);
+            }
         }
         // The panel init already switched on goes to the player as an inherited descriptor (the
         // same DRM file, so the player is master and its first commit needs no mode-set).
@@ -135,7 +143,10 @@ fn play(rom: &str, core: &str) -> String {
             let child = cmd.spawn();
             drop(cmd);
             match child {
-                Ok(c) => {
+                Ok(mut c) => {
+                    if let (Some(err), Some(f)) = (c.stderr.take(), ds_log.take()) {
+                        stamp_lines(err, f);
+                    }
                     if let Some(reason) = run_ds(c) {
                         log(&format!("feather-init: game stopped: {reason}"));
                         append_log(&format!("feather-init: game stopped: {reason}\n"));
@@ -182,8 +193,20 @@ fn ds_command(rom: &str) -> Command {
         .env("AUDIODEV", format!("plughw:CARD={}", card.id))
         // KMS numbers the panels by DSI host: display 0 is the bottom panel (dsi0), 1 the top.
         // The bottom panel's gt911 is the DS touchscreen (the top one is off in the device tree).
-        .env("DS_DUAL_SCREENS", "upper=1,lower=0:goodix");
+        .env("DS_DUAL_SCREENS", "upper=1,lower=0:goodix")
+        // Stage 5 baseline: DSperate's step-by-step messages, for the start-up timeline.
+        .env("DS_VERBOSE", "1");
     cmd
+}
+
+/// Copies a child's output to the log, each line prefixed with when it arrived.
+fn stamp_lines(from: std::process::ChildStderr, mut to: std::fs::File) {
+    use std::io::{BufRead, Write};
+    let _ = std::thread::Builder::new().name("dslog".into()).spawn(move || {
+        for line in std::io::BufReader::new(from).split(b'\n').map_while(Result::ok) {
+            let _ = writeln!(to, "[{:8.3}] {}", since_power_on(), String::from_utf8_lossy(&line));
+        }
+    });
 }
 
 /// Waits for DSperate. The power key (or closing the lid) asks it to stop (SIGTERM: it writes the battery save and
