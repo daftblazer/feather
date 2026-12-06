@@ -31,6 +31,7 @@
 #include <cmath>
 #include <csignal>
 #include <cstdio>
+#include <fcntl.h>
 #include <cstdlib>
 #include <cstring>
 #include <future>
@@ -196,6 +197,22 @@ int main(int argc, char** argv) {
   nds->reset();
   step("reset");
   nds->io.start_rtc_clock();  // the host's clock, as DSperate does (after reset(), which clears the RTC)
+  step("rtc");
+  {
+    // The ROM's first and last page, timed apart (load_rom reads both; then they are cached).
+    const int fd = open(args.rom.c_str(), O_RDONLY | O_CLOEXEC);
+    if (fd >= 0) {
+      char page[4096];
+      if (pread(fd, page, sizeof page, 0) < 0) {}
+      step("rom head");
+      struct stat st{};
+      if (fstat(fd, &st) == 0 && st.st_size > static_cast<off_t>(sizeof page)) {
+        if (pread(fd, page, sizeof page, st.st_size - static_cast<off_t>(sizeof page)) < 0) {}
+      }
+      step("rom tail");
+      close(fd);
+    }
+  }
   if (!nds->load_rom(args.rom)) {
     if (io_ready.valid()) io_ready.wait();
     return fail("cannot read " + args.rom + (nds->rom_error.empty() ? "" : ": " + nds->rom_error));
