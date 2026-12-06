@@ -209,9 +209,10 @@ pub fn start() {
 /// Boot below the cut-off: without a charger a one-second "battery empty" screen and power off;
 /// with one, a charge screen until the battery has recovered, then the boot goes on. Unplugging
 /// the charger or the power key powers off.
-pub fn boot_gate(pads: &mut crate::input::Inputs) {
+/// `first` is a reading taken alongside the cartridge mount (the gauge's I2C reads are not free).
+pub fn boot_gate(pads: &mut crate::input::Inputs, first: Reading) {
     // A few reads, so one bad read at boot does not stop a good battery.
-    let mut r = read();
+    let mut r = first;
     for _ in 1..CUTOFF_READS {
         if !r.empty() {
             return;

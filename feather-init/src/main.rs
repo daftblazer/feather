@@ -47,6 +47,9 @@ fn main() {
     display::wake();
     devlink::start();
     battery::start();
+    // Overlapping the cartridge mount: the speaker/headphone routing and a first battery reading.
+    jack::start_early();
+    let first_reading = std::thread::spawn(battery::read);
     // The settings partition mounts while the cartridge is still being detected.
     let system = std::thread::spawn(system::start);
     let boot = uptime();
@@ -57,16 +60,16 @@ fn main() {
         let _ = system.join();
         hardware_test(boot, started, pads);
     }
-    cartridge(boot, pads, system);
+    cartridge(boot, pads, system, first_reading);
 }
 
 /// Runs the game on the card; never returns.
-fn cartridge(boot: f64, pads: input::Inputs, system: std::thread::JoinHandle<()>) -> ! {
+fn cartridge(boot: f64, pads: input::Inputs, system: std::thread::JoinHandle<()>, first_reading: std::thread::JoinHandle<battery::Reading>) -> ! {
     let mounted = cart::mount();
     // Settings, the log's place and the power-off path all need /data from here on.
     let _ = system.join();
     let mut pads = pads;
-    battery::boot_gate(&mut pads);
+    battery::boot_gate(&mut pads, first_reading.join().unwrap_or_else(|_| battery::read()));
     let (title, lines) = match mounted {
         Err(e) => {
             write_log(boot, "-", &format!("no cartridge: {e}"));
@@ -103,7 +106,7 @@ fn play(rom: &str, core: &str) -> String {
     let started = Instant::now();
     let mut budget = cart::RestartBudget::new(MAX_RESTARTS, RESTART_WINDOW);
     // The speaker or the headphones before the first sound; a thread follows the plug from here.
-    jack::start();
+    jack::wait_ready();
     loop {
         if battery::cutoff_fired() {
             battery_shutdown();
