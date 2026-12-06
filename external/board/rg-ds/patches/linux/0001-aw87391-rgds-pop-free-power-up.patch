@@ -1,0 +1,58 @@
+--- a/sound/soc/codecs/aw87390.c
++++ b/sound/soc/codecs/aw87390.c
+@@ -307,6 +307,8 @@
+ 	return ret;
+ }
+ 
++static void aw87391_rgds_codec_init(struct aw87390 *aw87390);
++
+ static int aw87391_rgds_drv_event(struct snd_soc_dapm_widget *w,
+ 				struct snd_kcontrol *kcontrol, int event)
+ {
+@@ -319,9 +321,30 @@
+ 		if (!IS_ERR(aw87390->vdd_reg)) {
+ 			if (regulator_enable(aw87390->vdd_reg))
+ 				dev_warn(aw_dev->dev, "Failed to enable vdd\n");
+-	}
++			/*
++			 * POST_PMD cut the supply, so the amp lost the settings
++			 * probe wrote: wait for it to power up, write them again
++			 * (they leave it switched off), as at probe.
++			 */
++			usleep_range(5000, 6000);
++			aw87391_rgds_codec_init(aw87390);
++		}
+ 		break;
+ 	case SND_SOC_DAPM_POST_PMU:
++		/*
++		 * Enabling everything in one write switched the boost converter,
++		 * the amplifier and the speaker output on together, with the
++		 * rk817 output that feeds it still settling: a loud pop at every
++		 * stream start. Let the input settle, then bring the amp up in
++		 * steps: boost and charge pump, amplifier, speaker output.
++		 */
++		msleep(40);
++		regmap_write(aw_dev->regmap, AW87391_SYSCTRL_REG,
++			     AW87391_REG_EN_CP | AW87391_EN_SW);
++		msleep(10);
++		regmap_write(aw_dev->regmap, AW87391_SYSCTRL_REG,
++			     AW87391_EN_PA | AW87391_REG_EN_CP | AW87391_EN_SW);
++		msleep(10);
+ 		regmap_write(aw_dev->regmap, AW87391_SYSCTRL_REG,
+ 			     AW87391_REG_VER_SEL_LOW | AW87391_REG_EN_ADAP |
+ 			     AW87391_REG_EN_2X | AW87391_EN_SPK |
+@@ -427,13 +450,7 @@
+ 	regmap_write(aw_dev->regmap, 0x7c, 0x00);
+ 	regmap_write(aw_dev->regmap, 0x7d, 0x00);
+ 
+-	regmap_write(aw_dev->regmap, AW87391_PAG_REG, AW87391_GAIN_12DB);
+-	regmap_write(aw_dev->regmap, AW87391_SYSCTRL_REG,
+-		     AW87391_EN_PA | AW87391_REG_EN_CP | AW87391_EN_SW);
+-	regmap_write(aw_dev->regmap, AW87391_SYSCTRL_REG,
+-		     AW87391_REG_VER_SEL_LOW | AW87391_REG_EN_ADAP |
+-		     AW87391_REG_EN_2X | AW87391_EN_SPK | AW87391_EN_PA |
+-		     AW87391_REG_EN_CP | AW87391_EN_SW);
++	/* The gain only: the DAPM event switches the amp on, in steps. */
+ 	regmap_write(aw_dev->regmap, AW87391_PAG_REG, AW87391_GAIN_15DB);
+ }
+ 

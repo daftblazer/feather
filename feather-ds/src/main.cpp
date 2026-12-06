@@ -94,6 +94,7 @@ struct Args {
   std::string rom, bios_dir = kBiosDir;
   long frames = 0;
   bool no_io = false;
+  std::string dump_audio;  // --no-io: the core's sound as raw s16le stereo (for checking it on a PC)
 };
 
 bool parse(int argc, char** argv, Args& a) {
@@ -101,6 +102,7 @@ bool parse(int argc, char** argv, Args& a) {
     const std::string s = argv[i];
     if (s == "--no-io") a.no_io = true;
     else if (s == "--frames" && i + 1 < argc) a.frames = std::atol(argv[++i]);
+    else if (s == "--dump-audio" && i + 1 < argc) a.dump_audio = argv[++i];
     else if (s == "--bios-dir" && i + 1 < argc) a.bios_dir = argv[++i];
     else if (!s.empty() && s[0] != '-' && a.rom.empty()) a.rom = s;
     else return false;
@@ -244,6 +246,7 @@ int main(int argc, char** argv) {
     return true;
   };
 
+  FILE* dump = args.dump_audio.empty() ? nullptr : std::fopen(args.dump_audio.c_str(), "wb");
   feather::SaveTimer save_timer;
   int16_t audio_buf[2048 * 2];
   uint64_t frames = 0, checksum = 1469598103934665603ull, last_shown = 0, distinct = 0;
@@ -273,6 +276,8 @@ int main(int argc, char** argv) {
     size_t n;
     if (io.audio.is_open()) {
       while ((n = nds->spu.take(audio_buf, 2048)) != 0) io.audio.push(audio_buf, n);
+    } else if (dump) {
+      while ((n = nds->spu.take(audio_buf, 2048)) != 0) std::fwrite(audio_buf, 4, n, dump);
     } else {
       nds->spu.drain();
     }
