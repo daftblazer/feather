@@ -58,8 +58,16 @@ const PERIOD_US: u32 = 10_000;
 /// Ring size in stereo frames (80 ms) and the fill level DRC steers towards (half).
 const RING_FRAMES: usize = 3840;
 const TARGET_FRAMES: usize = RING_FRAMES / 2;
-/// The largest deviation of the resampling ratio from nominal.
+/// The largest deviation of the resampling ratio from nominal for the fill error alone.
 const MAX_DRC: f64 = 0.005;
+/// The largest learned trim on top: the device's steady rate mismatch (codec clock vs 48 kHz,
+/// real refresh vs the core's frame rate). The RG DS needs about 0.5-1%, more than `MAX_DRC`
+/// alone covers, so without the trim its ring ran dry ~2 times a second (audible pops).
+const MAX_TRIM: f64 = 0.015;
+/// Per push, the fill error's share added to the trim. With the proportional part, the ring
+/// (800 output frames per push at 60 Hz, error 1.0 = 1920 frames) is a second-order loop:
+/// this gain makes it damped (~0.7) and settled in ~20 s.
+const TRIM_GAIN: f64 = 5e-6;
 
 /// Fixed-size ring of interleaved S16 stereo samples, with the statistics of a reporting interval.
 pub struct Ring {
@@ -138,12 +146,22 @@ pub struct AudioStats {
     pub max_fill: usize,
 }
 
-/// Input frames consumed per output frame: the nominal ratio `in_rate / out_rate`, nudged by at
-/// most ±`MAX_DRC` according to how far the ring is from `target`. A fuller ring consumes input
-/// faster (fewer output frames per input frame), draining it; an emptier one the opposite.
-pub fn drc_step(nominal: f64, fill: usize, target: usize, capacity: usize) -> f64 {
-    let err = (fill as f64 - target as f64) / (capacity as f64 / 2.0);
-    nominal * (1.0 + err.clamp(-1.0, 1.0) * MAX_DRC)
+/// Dynamic rate control: input frames consumed per output frame, from the nominal ratio
+/// `in_rate / out_rate`. A proportional part (at most ±`MAX_DRC`) follows how far the ring is
+/// from its target; a slowly learned trim (at most ±`MAX_TRIM`) takes the steady mismatch, so
+/// the proportional part keeps its range for jitter. A fuller ring consumes input faster
+/// (fewer output frames per input frame), draining it; an emptier one the opposite.
+#[derive(Default)]
+pub struct Drc {
+    pub trim: f64,
+}
+
+impl Drc {
+    pub fn step(&mut self, nominal: f64, fill: usize, target: usize, capacity: usize) -> f64 {
+        let err = ((fill as f64 - target as f64) / (capacity as f64 / 2.0)).clamp(-1.0, 1.0);
+        self.trim = (self.trim + err * TRIM_GAIN).clamp(-MAX_TRIM, MAX_TRIM);
+        nominal * (1.0 + err * MAX_DRC + self.trim)
+    }
 }
 
 /// Linear-interpolating stereo resampler that keeps its position between calls.
@@ -189,6 +207,7 @@ pub struct Audio {
     thread: Option<JoinHandle<()>>,
     resampler: Resampler,
     nominal: f64,
+    drc: Drc,
     scratch: Vec<i16>,
     /// The step of the latest push, for the statistics line.
     pub step: f64,
@@ -290,14 +309,14 @@ impl Audio {
                 .map_err(|e| e.to_string())?
         };
         let nominal = rate / OUT_RATE as f64;
-        Ok(Audio { ring, stop, thread: Some(thread), resampler: Resampler::new(), nominal, scratch: Vec::new(), step: nominal })
+        Ok(Audio { ring, stop, thread: Some(thread), resampler: Resampler::new(), nominal, drc: Drc::default(), scratch: Vec::new(), step: nominal })
     }
 
     /// Resamples interleaved stereo samples from the core and queues them. Never blocks; what
     /// does not fit is dropped.
     pub fn push(&mut self, samples: &[i16]) {
         let fill = lock(&self.ring).frames();
-        self.step = drc_step(self.nominal, fill, TARGET_FRAMES, RING_FRAMES);
+        self.step = self.drc.step(self.nominal, fill, TARGET_FRAMES, RING_FRAMES);
         self.scratch.clear();
         self.resampler.process(samples, self.step, &mut self.scratch);
         lock(&self.ring).push(&self.scratch);
@@ -331,14 +350,43 @@ mod tests {
     #[test]
     fn drc_is_nominal_at_target_and_clamped() {
         let n = 32_040.0 / 48_000.0;
-        assert_eq!(drc_step(n, 1920, 1920, 3840), n);
-        let full = drc_step(n, 3840, 1920, 3840);
-        let empty = drc_step(n, 0, 1920, 3840);
-        assert!((full / n - 1.005).abs() < 1e-12);
-        assert!((empty / n - 0.995).abs() < 1e-12);
+        let fresh = |fill| Drc::default().step(n, fill, 1920, 3840);
+        assert_eq!(fresh(1920), n);
+        assert!((fresh(3840) / n - 1.005 - TRIM_GAIN).abs() < 1e-12);
+        assert!((fresh(0) / n - 0.995 + TRIM_GAIN).abs() < 1e-12);
         // Beyond the ring's bounds nothing changes.
-        assert_eq!(drc_step(n, 100_000, 1920, 3840), full);
-        assert!(drc_step(n, 2500, 1920, 3840) > n);
+        assert_eq!(fresh(100_000), fresh(3840));
+        assert!(fresh(2500) > n);
+        // A ring that stays empty walks the trim to its bound and no further.
+        let mut d = Drc::default();
+        for _ in 0..100_000 {
+            d.step(n, 0, 1920, 3840);
+        }
+        assert_eq!(d.trim, -MAX_TRIM);
+    }
+
+    /// The RG DS case: the codec drains ~0.85% faster than the nominal ratio feeds it. The
+    /// proportional part alone cannot cover that; with the trim the ring settles near its target
+    /// and stops running dry.
+    #[test]
+    fn drc_learns_a_mismatch_beyond_its_proportional_range() {
+        let (n, target, cap) = (65_536.0 / 48_000.0, 1920usize, 3840usize);
+        let in_per_push = 65_536.0 / 59.728;
+        let drain_per_push = 48_000.0 / 60.0 * 1.012;
+        let (mut d, mut fill, mut dry_late) = (Drc::default(), target as f64, 0);
+        for push in 0..60 * 120 {
+            let step = d.step(n, fill.max(0.0) as usize, target, cap);
+            fill = (fill + in_per_push / step).min(cap as f64) - drain_per_push;
+            if fill < 0.0 {
+                fill = 0.0;
+                if push > 60 * 60 {
+                    dry_late += 1;
+                }
+            }
+        }
+        assert_eq!(dry_late, 0, "no underruns after the first minute");
+        assert!((fill - target as f64).abs() < 400.0, "fill {fill} near the target");
+        assert!(d.trim < -0.003 && d.trim > -MAX_TRIM, "trim {}", d.trim);
     }
 
     #[test]
