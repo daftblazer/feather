@@ -7,7 +7,7 @@
 FEATHER_INIT_VERSION = 0.1
 FEATHER_INIT_SITE = $(BR2_EXTERNAL_FEATHER_PATH)/../feather-init
 FEATHER_INIT_SITE_METHOD = local
-FEATHER_INIT_LICENSE = MIT
+FEATHER_INIT_LICENSE = GPL-3.0-or-later
 FEATHER_INIT_DEPENDENCIES = alsa-lib host-pkgconf
 
 # A local source skips Buildroot's download step, where crates are vendored:

@@ -175,9 +175,10 @@ settings and BIOS files.
 
 ## License
 
-Feather's own code is MIT (see `LICENSE`). The Linux and U-Boot patches in
-`external/board/rg353vs/patches` are GPL-2.0, like the projects they patch. Buildroot, Linux,
-U-Boot, TF-A, Gambatte (GPL-2.0) and mGBA (MPL-2.0) keep their own licenses.
+Feather's own code is GPL-3.0-or-later (see `LICENSE`); it was MIT up to v0.1-alpha and moved to
+the GPL so its DS player can build on DSperate's core (GPL-3.0). The Linux and U-Boot patches in
+`external/board/*/patches` are GPL-2.0, like the projects they patch. Buildroot, Linux, U-Boot,
+TF-A, Gambatte (GPL-2.0), mGBA (MPL-2.0) and DSperate (GPL-3.0) keep their own licenses.
 
 ## Thanks
 

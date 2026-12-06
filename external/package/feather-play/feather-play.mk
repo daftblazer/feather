@@ -7,7 +7,7 @@
 FEATHER_PLAY_VERSION = 0.1
 FEATHER_PLAY_SITE = $(BR2_EXTERNAL_FEATHER_PATH)/../feather-play
 FEATHER_PLAY_SITE_METHOD = local
-FEATHER_PLAY_LICENSE = MIT
+FEATHER_PLAY_LICENSE = GPL-3.0-or-later
 FEATHER_PLAY_DEPENDENCIES = alsa-lib host-pkgconf
 
 # A local source skips Buildroot's download step, where crates are vendored:
