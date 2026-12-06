@@ -3,8 +3,18 @@
 
 use std::ffi::CString;
 
-/// Not a libretro core: DS games run in feather-ds, its own program (over DSperate's core).
-pub const DS_EMULATOR: &str = "feather-ds";
+/// Where the libretro cores are.
+const CORE_DIR: &str = "/usr/lib/libretro";
+
+/// Not a libretro core: Feather's DS core (DSperate's, behind a small C interface), which
+/// feather-play loads the same way and drives on two panels.
+pub const DS_CORE: &str = "/usr/lib/feather/libfeather-dscore.so";
+
+/// The file feather-play loads for a core `core_for` named: a libretro core's name is looked up in
+/// its folder, a full path is used as it is.
+pub fn core_path(core: &str) -> String {
+    if core.starts_with('/') { core.to_string() } else { format!("{CORE_DIR}/{core}") }
+}
 
 /// The core that plays a ROM, by extension (case-insensitive).
 pub fn core_for(name: &str) -> Option<&'static str> {
@@ -12,7 +22,7 @@ pub fn core_for(name: &str) -> Option<&'static str> {
     match ext.to_ascii_lowercase().as_str() {
         "gb" | "gbc" => Some("gambatte_libretro.so"),
         "gba" => Some("mgba_libretro.so"),
-        "nds" => Some(DS_EMULATOR),
+        "nds" => Some(DS_CORE),
         _ => None,
     }
 }
@@ -222,7 +232,13 @@ mod tests {
         assert_eq!(core_for("Game.Gba"), Some("mgba_libretro.so"));
         assert_eq!(core_for("notes.txt"), None);
         assert_eq!(core_for("gba"), None);
-        assert_eq!(core_for("x.NDS"), Some(DS_EMULATOR));
+        assert_eq!(core_for("x.NDS"), Some(DS_CORE));
+    }
+
+    #[test]
+    fn core_paths() {
+        assert_eq!(core_path("gambatte_libretro.so"), "/usr/lib/libretro/gambatte_libretro.so");
+        assert_eq!(core_path(DS_CORE), DS_CORE);
     }
 
     #[test]

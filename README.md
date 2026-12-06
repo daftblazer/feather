@@ -18,7 +18,7 @@ It runs on two devices:
 |---|---|
 | Emulators | Gambatte (GB/GBC), mGBA (GBA), DSperate's core (DS) |
 | Base | Buildroot, mainline Linux 7.3, U-Boot 2026.10, TF-A |
-| Feather's own parts | `feather-init` (PID 1) and `feather-play` (libretro frontend) in Rust, `feather-ds` (DS player) in C++ |
+| Feather's own parts | `feather-init` (PID 1) and `feather-play` (the one game player: libretro cores and the DS core, display, sound, input, saves) in Rust; `feather-ds` (DSperate's DS core as a shared library with a C interface) in C++ |
 
 ## Boot time
 

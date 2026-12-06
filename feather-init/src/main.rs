@@ -17,8 +17,6 @@ use std::process::{Command, Stdio};
 use std::time::Instant;
 
 const PLAYER: &str = "/usr/bin/feather-play";
-const CORE_DIR: &str = "/usr/lib/libretro";
-const DS_PLAYER: &str = "/usr/bin/feather-ds";
 /// The boot log: on the system card's data partition, so a development cycle (flash, boot,
 /// read the log) needs only that card; on the cartridge when /data is missing.
 /// The boot log while running: the settings partition (ext4, cheap to write during boot), copied
@@ -81,7 +79,7 @@ fn cartridge(boot: f64, pads: input::Inputs, system: std::thread::JoinHandle<()>
                     ("MORE THAN ONE GAME".to_string(), lines)
                 }
                 cart::Pick::One { rom, core } => {
-                    if core == cart::DS_EMULATOR {
+                    if core == cart::DS_CORE {
                         display::wake_second(); // both screens: the bottom one powers up alongside the top
                     }
                     let reason = play(&rom, core);
@@ -101,17 +99,19 @@ fn play(rom: &str, core: &str) -> String {
     loop {
         // The player must be the only DRM master, so feather-init holds no display here.
         let log_file = std::fs::OpenOptions::new().create(true).append(true).open(log_file());
-        let ds = core == cart::DS_EMULATOR;
-        let mut cmd = if ds { ds_command(rom) } else { Command::new(PLAYER) };
-        if !ds {
-            cmd.arg(format!("{CORE_DIR}/{core}")).arg(format!("/cart/{rom}"));
+        let mut cmd = Command::new(PLAYER);
+        cmd.arg(cart::core_path(core)).arg(format!("/cart/{rom}"));
+        if core == cart::DS_CORE {
+            // The DS core keeps a ROM read-ahead record in a cache folder on the settings partition.
+            let cache = if system::persistent() { "/data/feather-ds-cache" } else { "/tmp/feather-ds-cache" };
+            let _ = std::fs::create_dir_all(cache);
+            cmd.env("XDG_CACHE_HOME", cache);
         }
         cmd.stdin(Stdio::null()).stdout(Stdio::null());
-        // The player's lines go through here to the log and the USB log (devlink). feather-ds's get
-        // their arrival time (seconds since power-on): its timing lines carry none, and they are the
-        // start-up timeline; feather-play times its own.
+        // The player's lines go through here to the log and the USB log (devlink), each with its
+        // arrival time (seconds since power-on): the DS core's start-up timing lines carry none, and
+        // they are the start-up timeline.
         cmd.stderr(Stdio::piped());
-        let mut player_log = Some(log_file.ok());
         // The panel init already switched on goes to the player as an inherited descriptor (the
         // same DRM file, so the player is master and its first commit needs no mode-set).
         // The screens are at level 0 (display::wake): the player sets these with its first frame.
@@ -127,41 +127,23 @@ fn play(rom: &str, core: &str) -> String {
                 libc::fcntl(fd, libc::F_SETFD, 0);
             }
         }
-        if ds {
-            // feather-ds leaves the mixer alone, as feather-play does for its own routing.
-            if let Err(e) = sound::route_to_speaker() {
-                log(&format!("feather-init: sound routing: {e}"));
-            }
-            log(&format!("feather-init: starting feather-ds at {:.2}s since power-on", since_power_on()));
-        }
+        log(&format!("feather-init: starting {core} at {:.2}s since power-on", since_power_on()));
+        let child = cmd.spawn();
         // init must not keep the DRM file open once the player runs: when it exits, a fresh open
         // (the message screen) has to be able to become master.
-        if ds {
-            let child = cmd.spawn();
-            drop(panel);
-            drop(cmd);
-            match child {
-                Ok(mut c) => {
-                    if let (Some(err), Some(f)) = (c.stderr.take(), player_log.take()) {
-                        stamp_lines(err, f, ds);
-                    }
-                    if let Some(reason) = run_ds(c) {
-                        log(&format!("feather-init: game stopped: {reason}"));
-                        append_log(&format!("feather-init: game stopped: {reason}\n"));
-                        if !budget.allow(started.elapsed().as_secs_f64()) {
-                            return reason;
-                        }
-                    }
-                    continue;
-                }
-                Err(e) => return format!("cannot start feather-ds: {e}"),
-            }
-        }
-        let child = cmd.spawn();
         drop(panel);
-        let status = child.and_then(|mut c| c.wait());
-        // The Command still holds the log file (its stderr); close it before anything unmounts.
         drop(cmd);
+        let mut copier = None;
+        let status = child.and_then(|mut c| {
+            if let (Some(err), Ok(f)) = (c.stderr.take(), log_file) {
+                copier = Some(stamp_lines(err, f));
+            }
+            c.wait()
+        });
+        // The log is complete before anything unmounts.
+        if let Some(t) = copier {
+            let _ = t.join();
+        }
         let reason = match status {
             Ok(st) if st.success() => power_down(),
             Ok(st) => describe_exit(&st),
@@ -175,77 +157,39 @@ fn play(rom: &str, core: &str) -> String {
     }
 }
 
-/// feather-ds's command line and environment: the ROM, and a cache folder on the settings
-/// partition (the ROM read-ahead record). Display, sound and input it finds itself.
-fn ds_command(rom: &str) -> Command {
-    let mut cmd = Command::new(DS_PLAYER);
-    cmd.arg(format!("/cart/{rom}"));
-    let cache = if system::persistent() { "/data/feather-ds-cache" } else { "/tmp/feather-ds-cache" };
-    let _ = std::fs::create_dir_all(cache);
-    cmd.env("XDG_CACHE_HOME", cache);
-    cmd
-}
-
-/// Copies a child's output to the log, each line prefixed with when it arrived.
-fn stamp_lines(from: std::process::ChildStderr, mut to: Option<std::fs::File>, stamp: bool) {
+/// Copies a child's output to the log, each line prefixed with when it arrived. The thread ends
+/// when the child closes its end.
+fn stamp_lines(from: std::process::ChildStderr, mut to: std::fs::File) -> std::thread::JoinHandle<()> {
     use std::io::{BufRead, Write};
-    let _ = std::thread::Builder::new().name("playerlog".into()).spawn(move || {
-        for line in std::io::BufReader::new(from).split(b'\n').map_while(Result::ok) {
-            let text = String::from_utf8_lossy(&line);
-            let line = if stamp { format!("[{:8.3}] {text}", since_power_on()) } else { text.into_owned() };
-            if let Some(f) = to.as_mut() {
-                let _ = writeln!(f, "{line}");
+    std::thread::Builder::new()
+        .name("playerlog".into())
+        .spawn(move || {
+            for line in std::io::BufReader::new(from).split(b'\n').map_while(Result::ok) {
+                let line = format!("[{:8.3}] {}", since_power_on(), String::from_utf8_lossy(&line));
+                let _ = writeln!(to, "{line}");
+                devlink::send(line);
             }
-            devlink::send(line);
-        }
-    });
+        })
+        .expect("spawning the log thread")
 }
 
-/// Waits for feather-ds. The power key (or closing the lid) asks it to stop (SIGTERM: it writes the battery save and
-/// exits), then the handheld powers off. Returns why it stopped when that was not the power key.
-fn run_ds(mut child: std::process::Child) -> Option<String> {
-    use std::sync::atomic::{AtomicBool, Ordering};
-    use std::sync::Arc;
-    let pid = child.id() as libc::pid_t;
-    let asked = Arc::new(AtomicBool::new(false));
-    let done = Arc::new(AtomicBool::new(false));
-    {
-        let (asked, done) = (asked.clone(), done.clone());
-        let _ = std::thread::Builder::new().name("dspower".into()).spawn(move || {
-            let mut pads = input::Inputs::open();
-            while !done.load(Ordering::Relaxed) {
-                let power = pads.wait(100).into_iter().any(|e| {
-                    matches!(e, input::Event::Key { name: "POWER", down: true } | input::Event::Switch { name: "LID", on: true })
-                });
-                if power && !asked.swap(true, Ordering::Relaxed) {
-                    log("feather-init: power key or lid: stopping feather-ds");
-                    unsafe { libc::kill(pid, libc::SIGTERM) };
-                    // A stuck emulator must not keep the handheld on.
-                    for _ in 0..100 {
-                        std::thread::sleep(std::time::Duration::from_millis(100));
-                        if done.load(Ordering::Relaxed) {
-                            return;
-                        }
-                    }
-                    log("feather-init: feather-ds did not stop in 10 s, killing it");
-                    unsafe { libc::kill(pid, libc::SIGKILL) };
-                    return;
-                }
-            }
-        });
-    }
-    let status = child.wait();
-    done.store(true, Ordering::Relaxed);
-    if asked.load(Ordering::Relaxed) {
-        if let Ok(st) = &status {
-            log(&format!("feather-init: feather-ds stopped ({})", describe_exit(st)));
+/// Stops the player the way the power key does: SIGTERM makes it save the game and exit 0; one
+/// that has not exited after `grace` is killed, so a stuck player never keeps the handheld on.
+/// Returns how it ended.
+#[allow(dead_code)] // the battery cut-off is its caller
+fn stop_player(child: &mut std::process::Child, grace: std::time::Duration) -> std::io::Result<std::process::ExitStatus> {
+    // SAFETY: signalling a child this process started and has not yet reaped.
+    unsafe { libc::kill(child.id() as libc::pid_t, libc::SIGTERM) };
+    let deadline = Instant::now() + grace;
+    while Instant::now() < deadline {
+        if let Some(st) = child.try_wait()? {
+            return Ok(st);
         }
-        power_down();
+        std::thread::sleep(std::time::Duration::from_millis(50));
     }
-    Some(match status {
-        Ok(st) => describe_exit(&st),
-        Err(e) => format!("cannot wait for feather-ds: {e}"),
-    })
+    log("feather-init: the player did not stop in time, killing it");
+    child.kill()?;
+    child.wait()
 }
 
 fn describe_exit(st: &std::process::ExitStatus) -> String {
@@ -590,5 +534,27 @@ mod stash_tests {
         assert_eq!(out, "    105.2 mark SPL\n     18.3 accum dm_spl\n");
         b[12] = 0;
         assert!(super::parse_bootstage_stash(&b).is_none());
+    }
+}
+
+#[cfg(test)]
+mod player_tests {
+    use super::*;
+    use std::os::unix::process::ExitStatusExt;
+    use std::time::Duration;
+
+    #[test]
+    fn stop_player_asks_with_sigterm() {
+        let mut child = Command::new("sleep").arg("30").spawn().unwrap();
+        let st = stop_player(&mut child, Duration::from_secs(5)).unwrap();
+        assert_eq!(st.signal(), Some(libc::SIGTERM));
+    }
+
+    #[test]
+    fn stop_player_kills_one_that_ignores_sigterm() {
+        let mut child = Command::new("sh").args(["-c", "trap '' TERM; while :; do sleep 1; done"]).spawn().unwrap();
+        std::thread::sleep(Duration::from_millis(300)); // the trap is set
+        let st = stop_player(&mut child, Duration::from_millis(500)).unwrap();
+        assert_eq!(st.signal(), Some(libc::SIGKILL));
     }
 }
