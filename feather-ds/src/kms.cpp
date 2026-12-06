@@ -268,6 +268,7 @@ bool Panel::flip(int i) {
   }
   bufs_[i].state = State::Pending;
   pending_ = i;
+  ++flips_;
   if (report_) report_->note_flip();
   // The flip is applied by a kernel worker queued on this core. Under a real-time thread that keeps
   // the core for the whole frame it does not run before the next vblank, and every flip then takes
@@ -290,7 +291,8 @@ void Panel::retire() {
   shown_ = pending_;
   bufs_[shown_].state = State::Shown;
   pending_ = -1;
-  if (!shown_game_) {
+  ++retired_;
+  if (retired_ >= light_at_ && !shown_game_) {
     shown_game_ = true;
     kms_->panel_shown();
   }
@@ -299,6 +301,14 @@ void Panel::retire() {
     queued_ = -1;
     if (!flip(q)) dead_ = true;
   }
+}
+
+void Kms::content_ready() {
+  if (content_) return;
+  content_ = true;
+  // The frame being drawn is flipped after those in flight and the one queued: lit only once it
+  // is on screen, so no earlier (white) frame is ever shown lit.
+  for (Panel& p : panels_) p.light_at_ = p.flips_ + (p.queued_ >= 0 ? 1 : 0) + 1;
 }
 
 void Kms::panel_shown() {

@@ -47,7 +47,9 @@ class Panel {
   int cur_ = -1, pending_ = -1, queued_ = -1, shown_ = -1;
   bool dead_ = false;
   FlipReport* report_ = nullptr;
-  bool shown_game_ = false;  // a frame after the black set-up buffer has reached the screen
+  bool shown_game_ = false;  // the frame drawn at content_ready() has reached the screen
+  uint64_t flips_ = 0, retired_ = 0;   // flips issued, flips completed (in order)
+  uint64_t light_at_ = UINT64_MAX;     // retired_ count at which that frame is on screen
 };
 
 class Kms {
@@ -67,6 +69,10 @@ class Kms {
   bool pump(bool block);
   // Lets the flips in flight finish.
   void settle();
+  // The frame being drawn is the game's first picture (not its start-up white): the backlights
+  // go on once it is on both panels. Until then the screens stay dark.
+  void content_ready();
+  bool has_content() const { return content_; }
 
  private:
   friend class Panel;
@@ -79,6 +85,7 @@ class Kms {
 
   int fd_ = -1;
   bool lit_ = false;
+  bool content_ = false;
   Panel panels_[2];
   double refresh_hz_ = 60.0;
 };

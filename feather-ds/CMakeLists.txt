@@ -20,6 +20,7 @@ add_library(feather_ds_lib STATIC
   src/audio.cpp
   src/audio_ring.cpp
   src/backlight.cpp
+  src/start_blank.cpp
   src/input.cpp
   src/kms.cpp
   src/panel_pick.cpp
@@ -33,7 +34,7 @@ target_include_directories(feather_ds_lib PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src
 add_executable(feather-ds src/main.cpp)
 target_link_libraries(feather-ds PRIVATE feather_ds_lib)
 
-foreach(t scale input panel_pick audio_ring save)
+foreach(t scale input panel_pick audio_ring save start_blank)
   add_executable(test_${t} tests/${t}_test.cpp)
   target_link_libraries(test_${t} PRIVATE feather_ds_lib)
   add_test(NAME ${t} COMMAND test_${t})

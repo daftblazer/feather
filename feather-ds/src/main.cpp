@@ -14,6 +14,7 @@
 #include "kms.h"
 #include "panel_scale.h"
 #include "save.h"
+#include "start_blank.h"
 #include "timing.h"
 
 #include "core/cpu/jit/jit.h"
@@ -247,6 +248,8 @@ int main(int argc, char** argv) {
   };
 
   FILE* dump = args.dump_audio.empty() ? nullptr : std::fopen(args.dump_audio.c_str(), "wb");
+  uint32_t* top_px = nullptr;     // this frame's panel buffers
+  uint32_t* bottom_px = nullptr;
   feather::SaveTimer save_timer;
   int16_t audio_buf[2048 * 2];
   uint64_t frames = 0, checksum = 1469598103934665603ull, last_shown = 0, distinct = 0;
@@ -264,11 +267,22 @@ int main(int argc, char** argv) {
       uint32_t* top = io.kms.top().begin();
       uint32_t* bottom = io.kms.bottom().begin();
       if (!top || !bottom) { std::fprintf(stderr, "feather-ds: the display stopped\n"); break; }
+      top_px = top;
+      bottom_px = bottom;
       nds->gpu.set_scale_target(0, scale.target(top, io.kms.top().pitch_px()));
       nds->gpu.set_scale_target(1, scale.target(bottom, io.kms.bottom().pitch_px()));
     }
     nds->run_frame();
     if (!args.no_io) {
+      // Dark through the game's start-up white (start_blank.h); 10 s at most, whatever it shows.
+      if (!io.kms.has_content() &&
+          (!feather::start_blank(top_px, io.kms.top().pitch_px(), feather::kPanelW, feather::kPanelH) ||
+           !feather::start_blank(bottom_px, io.kms.bottom().pitch_px(), feather::kPanelW, feather::kPanelH) ||
+           feather::since_power_on() - play_start > 10.0)) {
+        io.kms.content_ready();
+        std::fprintf(stderr, "feather-ds: first picture at frame %llu, %.3fs since power-on\n",
+                     static_cast<unsigned long long>(frames + 1), feather::since_power_on());
+      }
       io.kms.top().end();
       io.kms.bottom().end();
     }
