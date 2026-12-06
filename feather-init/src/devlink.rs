@@ -78,11 +78,45 @@ fn format_record(rec: &[u8]) -> Option<String> {
     Some(format!("[{:5}.{:06}] {}", usec / 1_000_000, usec % 1_000_000, text))
 }
 
+/// How long a line may wait for the port to take it before the port is closed and opened again.
+/// After quick unplug/replug cycles the gadget's port can stop taking data for good while the PC
+/// still reads (seen on the RG353VS); a fresh open recovers it.
+const STUCK: Duration = Duration::from_secs(3);
+
+fn open_port() -> std::io::Result<std::fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    std::fs::OpenOptions::new().write(true).custom_flags(libc::O_NONBLOCK | libc::O_NOCTTY).open(PORT)
+}
+
+/// Writes all of `data`, waiting for room at most `STUCK` in all.
+fn write_line(port: &mut std::fs::File, data: &[u8]) -> Result<(), ()> {
+    use std::os::fd::AsRawFd;
+    let start = Instant::now();
+    let mut rest = data;
+    while !rest.is_empty() {
+        match port.write(rest) {
+            Ok(n) => rest = &rest[n..],
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                let left = STUCK.saturating_sub(start.elapsed());
+                if left.is_zero() {
+                    return Err(());
+                }
+                let mut pfd = libc::pollfd { fd: port.as_raw_fd(), events: libc::POLLOUT, revents: 0 };
+                // SAFETY: one valid pollfd for the duration of the call.
+                unsafe { libc::poll(&mut pfd, 1, left.as_millis().min(1000) as i32) };
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(_) => return Err(()),
+        }
+    }
+    Ok(())
+}
+
 fn write_port() {
     // The gadget's port exists from early boot when the kernel has it.
     let since = Instant::now();
     let mut port = loop {
-        match std::fs::OpenOptions::new().write(true).open(PORT) {
+        match open_port() {
             Ok(p) => break p,
             Err(_) if since.elapsed() < Duration::from_secs(5) => std::thread::sleep(Duration::from_millis(100)),
             Err(_) => {
@@ -95,7 +129,7 @@ fn write_port() {
         }
     };
     loop {
-        let line = {
+        let mut line = {
             let mut q = QUEUE.lock().unwrap_or_else(|e| e.into_inner());
             while q.lines.is_empty() {
                 q = READY.wait(q).unwrap_or_else(|e| e.into_inner());
@@ -104,10 +138,18 @@ fn write_port() {
             q.bytes -= l.len() + 1;
             l
         };
-        // Blocks while no PC reads (only this thread waits).
-        if port.write_all(line.as_bytes()).and_then(|_| port.write_all(b"\n")).is_err() {
+        line.push('\n');
+        // No PC reading, or a port that stopped taking data: start over with a fresh open, and
+        // keep the line for the next try (the queue still drops the oldest past its cap).
+        if write_line(&mut port, line.as_bytes()).is_err() {
+            line.pop();
+            {
+                let mut q = QUEUE.lock().unwrap_or_else(|e| e.into_inner());
+                q.bytes += line.len() + 1;
+                q.lines.push_front(line);
+            }
             std::thread::sleep(Duration::from_millis(200));
-            if let Ok(p) = std::fs::OpenOptions::new().write(true).open(PORT) {
+            if let Ok(p) = open_port() {
                 port = p;
             }
         }
